@@ -14,14 +14,13 @@ public static class ServiceFactory
 		(string Label, int KeyIndex, decimal Amount, bool Confirmed, int AnonymitySet)[] coins,
 		bool watchOnly = false)
 	{
-		string password = "foo";
-		KeyManager keyManager = watchOnly ? CreateWatchOnlyKeyManager() : CreateKeyManager(password);
+		KeyManager keyManager = watchOnly ? CreateWatchOnlyKeyManager() : CreateKeyManager();
 		SmartCoin[] sCoins = CreateCoins(keyManager, coins);
 		var coinsView = new CoinsView(sCoins);
 #pragma warning disable CA2000 // Dispose objects before losing scope - test helper, ownership transferred to TransactionFactory
 		var mockTransactionStore = new AllTransactionStore(".", Network.Main);
 #pragma warning restore CA2000
-		return new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore, password);
+		return new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore);
 	}
 
 	public static SmartCoin[] CreateCoins(

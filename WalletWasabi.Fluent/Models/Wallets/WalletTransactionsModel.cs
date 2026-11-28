@@ -152,10 +152,10 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 		return new CancellingTransaction(transaction, cancellingTransaction, _walletModel.AmountProvider.Create(cancellingTransaction.Fee));
 	}
 
-	public async Task SendAsync(BuildTransactionResult buildTransactionResult)
+	public async Task SendAsync(SignedTransactionResult signedTransactionResult)
 	{
-		await _services.SendTransactionAsync(buildTransactionResult.Transaction);
-		_wallet.UpdateUsedHdPubKeysLabels(buildTransactionResult.HdPubKeysWithNewLabels);
+		await _services.SendTransactionAsync(signedTransactionResult.Transaction);
+		_wallet.UpdateUsedHdPubKeysLabels(signedTransactionResult.HdPubKeysWithNewLabels);
 	}
 
 	private async Task<IEnumerable<TransactionModel>> BuildSummaryAsync(CancellationToken cancellationToken)

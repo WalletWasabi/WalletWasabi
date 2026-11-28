@@ -16,6 +16,7 @@ using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
 using WalletWasabi.Rpc;
+using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.WabiSabi.Client.Batching;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Manager;
@@ -255,14 +256,19 @@ public class WasabiJsonRpcService : IJsonRpcService
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransaction(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if password provided and wallet is not watch-only
+		if (!ActiveWallet!.KeyManager.IsWatchOnly && !string.IsNullOrEmpty(password))
+		{
+			var signedResult = result.Sign(new KeyChain(ActiveWallet.KeyManager, password));
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	/// <summary>
@@ -284,14 +290,19 @@ public class WasabiJsonRpcService : IJsonRpcService
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransactionWithoutOverpaymentProtection(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if password provided and wallet is not watch-only
+		if (!ActiveWallet!.KeyManager.IsWatchOnly && !string.IsNullOrEmpty(password))
+		{
+			var signedResult = result.Sign(new KeyChain(ActiveWallet.KeyManager, password));
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("payincoinjoin")]

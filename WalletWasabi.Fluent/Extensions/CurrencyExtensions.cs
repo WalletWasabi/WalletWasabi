@@ -17,7 +17,7 @@ public static class CurrencyExtensions
 		NumberDecimalSeparator = "."
 	};
 
-	public static Money CalculateDestinationAmount(this BuildTransactionResult result, Destination destination)
+	public static Money CalculateDestinationAmount(this UnsignedTransactionResult result, Destination destination)
 	{
 		var isNormalPayment = result.OuterWalletOutputs.Any();
 
