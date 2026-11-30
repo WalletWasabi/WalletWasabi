@@ -11,12 +11,10 @@ using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.TransactionBuilding;
 using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Blockchain.Transactions;
-using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
 using WalletWasabi.Rpc;
-using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.WabiSabi.Client.Batching;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Manager;
@@ -262,9 +260,9 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowedInputs: coins);
 
 		// Sign the transaction if password provided and wallet is not watch-only
-		if (!ActiveWallet!.KeyManager.IsWatchOnly && !string.IsNullOrEmpty(password))
+		if (ActiveWallet!.KeyChain is {} signer)
 		{
-			var signedResult = result.Sign(new KeyChain(ActiveWallet.KeyManager, password));
+			var signedResult = result.Sign(signer);
 			return signedResult.Transaction.Transaction.ToHex();
 		}
 
@@ -296,9 +294,9 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowedInputs: coins);
 
 		// Sign the transaction if password provided and wallet is not watch-only
-		if (!ActiveWallet!.KeyManager.IsWatchOnly && !string.IsNullOrEmpty(password))
+		if (ActiveWallet!.KeyChain is {} signer)
 		{
-			var signedResult = result.Sign(new KeyChain(ActiveWallet.KeyManager, password));
+			var signedResult = result.Sign(signer);
 			return signedResult.Transaction.Transaction.ToHex();
 		}
 

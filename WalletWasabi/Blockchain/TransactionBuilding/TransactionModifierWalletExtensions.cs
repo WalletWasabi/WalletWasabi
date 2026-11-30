@@ -32,18 +32,17 @@ public static class TransactionModifierWalletExtensions
 		var destination = ownOutput?.Coin.ScriptPubKey.GetDestinationAddress(network) ?? keyManager.GetNextChangeKey().GetAssumedScriptPubKey().GetDestinationAddress(network);
 		Guard.NotNull(nameof(destination), destination);
 
-		SignedTransactionResult signedCancelTransaction;
+		UnsignedTransactionResult cancelTransaction;
 		int i = 1;
 		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
 		do
 		{
-			var cancelTransaction = wallet.BuildChangelessTransaction(
+			cancelTransaction = wallet.BuildChangelessTransaction(
 				destination,
 				transactionToCancel.Labels,
 				new FeeRate(originalFeeRate.SatoshiPerByte + i),
 				transactionToCancel.WalletInputs,
 				allowDoubleSpend: true);
-			signedCancelTransaction = cancelTransaction.Sign(keyChain);
 
 			// Double i, so we should be able to find a suitable cancel tx in a few iterations.
 			i *= 2;
@@ -51,7 +50,10 @@ public static class TransactionModifierWalletExtensions
 			// https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki
 			// The replacement transaction must also pay for its own bandwidth at or above the rate set by the node's minimum relay fee setting. For example, if the minimum relay fee is 1 satoshi/byte and the replacement transaction is 500 bytes total, then the replacement must pay a fee at least 500 satoshis higher than the sum of the originals.
 		}
-		while (originalFee + minRelayFeeRate.GetFee(signedCancelTransaction.Transaction.Transaction) >= signedCancelTransaction.Fee);
+		while (cancelTransaction.Psbt.TryGetVirtualSize(out var vsize) && originalFee + minRelayFeeRate.GetFee(vsize) >= cancelTransaction.Fee);
+
+		// Sign after the loop to avoid unnecessary signing iterations
+		var signedCancelTransaction = cancelTransaction.Sign(keyChain);
 
 		signedCancelTransaction.Transaction.SetCancellation();
 
@@ -331,15 +333,18 @@ public static class TransactionModifierWalletExtensions
 				$"{transactionToCpfp.GetHash()} has an effective fee rate of {cpfpInfo.EffectiveFeePerVSize} sat/vb, more than current priority fee of {bestFeeRate.SatoshiPerByte} s/vb. No need to CPFP.");
 		}
 
-		// Let's build a CPFP with best fee rate temporarily.
+		// Let's build a CPFP with best fee rate temporarily to estimate its size.
 		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
 		var tempUnsignedTx = wallet.BuildChangelessTransaction(
 			destination,
 			LabelsArray.Empty,
 			bestFeeRate,
 			allowedInputs);
-		var tempTx = tempUnsignedTx.Sign(keyChain);
-		var tempTxSizeVBytes = tempTx.Psbt.ExtractTransaction().GetVirtualSize();
+
+		if (!tempUnsignedTx.Psbt.TryGetVirtualSize(out var tempTxSizeVBytes))
+		{
+			throw new InvalidOperationException("Cannot estimate CPFP transaction size.");
+		}
 
 		var totalSizeOfTheChain = ancestorsVSize + txSizeVBytes + tempTxSizeVBytes;
 		var missingFeeForBestFeeRate = (totalSizeOfTheChain * bestFeeRate.SatoshiPerByte) - feePaidByAncestorsAndTx;

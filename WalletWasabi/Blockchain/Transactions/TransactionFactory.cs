@@ -37,7 +37,7 @@ public class TransactionFactory
 		var isSilentPayment = payments.Requests.Select(x => x.Destination).OfType<Destination.Silent>().Any();
 		if (isSilentPayment && KeyManager.IsWatchOnly)
 		{
-			throw new InvalidOperationException("Silent payments requires signing capabilities (use KeyChain.Sign with hardware wallet).");
+			throw new InvalidOperationException("Silent payments requires a hot wallet.");
 		}
 
 		// Get allowed coins to spend.
