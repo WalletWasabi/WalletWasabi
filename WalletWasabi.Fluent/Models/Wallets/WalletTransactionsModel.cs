@@ -129,13 +129,13 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 
 		var boostingTransaction = speedUpResult.BoostingTransaction;
 		var originalForeignAmounts = targetTransaction.ForeignOutputs.Select(x => x.TxOut.Value).OrderBy(x => x).ToArray();
-		var boostedForeignAmounts = boostingTransaction.Transaction.ForeignOutputs.Select(x => x.TxOut.Value).OrderBy(x => x).ToArray();
+		var boostedForeignAmounts = boostingTransaction.OuterWalletOutputs.Select(x => x.TxOut.Value).OrderBy(x => x).ToArray();
 
 		// Note, if it's CPFP, then it is changed, but we shouldn't bother by it, due to the other condition.
 		var areForeignAmountsUnchanged = originalForeignAmounts.SequenceEqual(boostedForeignAmounts);
 
 		// If the foreign outputs are unchanged or we have an output, then we are paying the fee.
-		var areWePayingTheFee = areForeignAmountsUnchanged || boostingTransaction.Transaction.GetWalletOutputs(_wallet.KeyManager).Any();
+		var areWePayingTheFee = areForeignAmountsUnchanged || boostingTransaction.InnerWalletOutputs.Any();
 
 		return (speedUpResult, areWePayingTheFee);
 	}
@@ -152,10 +152,10 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 		return new CancellingTransaction(transaction, cancellingTransaction, _walletModel.AmountProvider.Create(cancellingTransaction.Fee));
 	}
 
-	public async Task SendAsync(BuildTransactionResult buildTransactionResult)
+	public async Task SendAsync(SignedTransactionResult signedTransactionResult)
 	{
-		await _services.SendTransactionAsync(buildTransactionResult.Transaction);
-		_wallet.UpdateUsedHdPubKeysLabels(buildTransactionResult.HdPubKeysWithNewLabels);
+		await _services.SendTransactionAsync(signedTransactionResult.Transaction);
+		_wallet.UpdateUsedHdPubKeysLabels(signedTransactionResult.HdPubKeysWithNewLabels);
 	}
 
 	private async Task<IEnumerable<TransactionModel>> BuildSummaryAsync(CancellationToken cancellationToken)

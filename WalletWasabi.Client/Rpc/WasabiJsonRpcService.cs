@@ -11,7 +11,6 @@ using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.TransactionBuilding;
 using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Blockchain.Transactions;
-using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
@@ -250,19 +249,26 @@ public class WasabiJsonRpcService : IJsonRpcService
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransaction(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if wallet is not watch-only
+		if (ActiveWallet!.KeyChain is {} signer)
+		{
+			var signedResult = result.Sign(signer);
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	/// <summary>
@@ -279,19 +285,26 @@ public class WasabiJsonRpcService : IJsonRpcService
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransactionWithoutOverpaymentProtection(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if wallet is not watch-only
+		if (ActiveWallet!.KeyChain is {} signer)
+		{
+			var signedResult = result.Sign(signer);
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("payincoinjoin")]
@@ -646,7 +659,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	{
 		if (!activeWallet.IsLoggedIn && !activeWallet.TryLogin(password))
 		{
-			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase to start coinjoining.");
+			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase.");
 		}
 	}
 

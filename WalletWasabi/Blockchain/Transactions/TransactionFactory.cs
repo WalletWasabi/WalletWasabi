@@ -8,22 +8,20 @@ namespace WalletWasabi.Blockchain.Transactions;
 
 public class TransactionFactory
 {
-	public TransactionFactory(Network network, KeyManager keyManager, ICoinsView coins, ITransactionStore transactionStore, string password = "")
+	public TransactionFactory(Network network, KeyManager keyManager, ICoinsView coins, ITransactionStore transactionStore)
 	{
 		Network = network;
 		KeyManager = keyManager;
 		Coins = coins;
 		_transactionStore = transactionStore;
-		_password = password;
 	}
 
 	public Network Network { get; }
 	public KeyManager KeyManager { get; }
 	public ICoinsView Coins { get; }
-	private readonly string _password;
 	private readonly ITransactionStore _transactionStore;
 
-	public BuildTransactionResult BuildTransaction(
+	public UnsignedTransactionResult BuildTransaction(
 		TransactionParameters parameters,
 		Func<LockTime>? lockTimeSelector = null)
 	{
@@ -37,8 +35,7 @@ public class TransactionFactory
 		}
 
 		var isSilentPayment = payments.Requests.Select(x => x.Destination).OfType<Destination.Silent>().Any();
-		var canUsePrivateKeys = !KeyManager.IsWatchOnly;
-		if (isSilentPayment && !canUsePrivateKeys)
+		if (isSilentPayment && KeyManager.IsWatchOnly)
 		{
 			throw new InvalidOperationException("Silent payments requires a hot wallet.");
 		}
@@ -217,42 +214,11 @@ public class TransactionFactory
 			throw new TransactionFeeOverpaymentException(feePercentage);
 		}
 
-		// Build the transaction
-
-		// It must be watch only, too, because if we have the key and also hardware wallet, we do not care we can sign.
+		// Build the unsigned PSBT with key paths and previous transactions for signers
 		psbt.AddKeyPaths(KeyManager);
 		psbt.AddPrevTxs(_transactionStore);
 
-		Transaction tx;
-		if (KeyManager.IsWatchOnly || !parameters.TryToSign)
-		{
-			tx = psbt.GetGlobalTransaction();
-		}
-		else
-		{
-			IEnumerable<Key> signingKeys = KeyManager.GetSecrets(_password, spentCoins.Select(x => x.ScriptPubKey).ToArray());
-			var signingKeysArray = signingKeys.ToArray();
-			builder.AddKeys(signingKeysArray);
-
-			if (psbt.HasSilentPaymentOutputs())
-			{
-				psbt = psbt.ResolveSilentPaymentOutputs(spk => signingKeysArray.FirstOrDefault(k =>
-					k.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86) == spk ||
-					k.PubKey.GetScriptPubKey(ScriptPubKeyType.Segwit) == spk));
-			}
-
-			builder.SignPSBT(psbt);
-
-			psbt.Finalize();
-			tx = psbt.ExtractTransaction();
-
-			var checkResults = builder.Check(tx).ToList();
-			if (checkResults.Count > 0)
-			{
-				Logger.LogDebug($"Found policy error(s)! First error: '{checkResults[0]}'.");
-				throw new InvalidTxException(tx, checkResults);
-			}
-		}
+		var tx = psbt.GetGlobalTransaction();
 
 		var smartTransaction = new SmartTransaction(tx, labels: LabelsArray.Merge(payments.Requests.Select(x => x.Labels)));
 		foreach (var coin in spentCoins)
@@ -291,10 +257,8 @@ public class TransactionFactory
 			}
 		}
 
-		var sign = !KeyManager.IsWatchOnly;
-
 		Logger.LogDebug($"Built tx: {totalOutgoingAmountNoFee.ToString(fplus: false, trimExcessZero: true)} BTC. Fee: {fee.Satoshi} sats. Vsize: {vSize} vBytes. Fee/Total ratio: {feePercentage:0.#}%. Tx hash: {tx.GetHash()}.");
-		return new BuildTransactionResult(smartTransaction, psbt, sign, fee, feePercentage, hdPubKeysWithNewLabels);
+		return new UnsignedTransactionResult(smartTransaction, psbt, fee, feePercentage, hdPubKeysWithNewLabels);
 	}
 }
 

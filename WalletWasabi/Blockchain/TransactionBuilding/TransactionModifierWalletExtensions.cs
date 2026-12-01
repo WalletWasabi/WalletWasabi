@@ -3,12 +3,13 @@ using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Crypto.Randomness;
 using WalletWasabi.Models;
+using WalletWasabi.WabiSabi.Client;
 
 namespace WalletWasabi.Blockchain.TransactionBuilding;
 
 public static class TransactionModifierWalletExtensions
 {
-	public static BuildTransactionResult CancelTransaction(
+	public static SignedTransactionResult CancelTransaction(
 		this Wallet wallet,
 		SmartTransaction transactionToCancel)
 	{
@@ -31,8 +32,9 @@ public static class TransactionModifierWalletExtensions
 		var destination = ownOutput?.Coin.ScriptPubKey.GetDestinationAddress(network) ?? keyManager.GetNextChangeKey().GetAssumedScriptPubKey().GetDestinationAddress(network);
 		Guard.NotNull(nameof(destination), destination);
 
-		BuildTransactionResult cancelTransaction;
+		UnsignedTransactionResult cancelTransaction;
 		int i = 1;
+		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
 		do
 		{
 			cancelTransaction = wallet.BuildChangelessTransaction(
@@ -40,8 +42,7 @@ public static class TransactionModifierWalletExtensions
 				transactionToCancel.Labels,
 				new FeeRate(originalFeeRate.SatoshiPerByte + i),
 				transactionToCancel.WalletInputs,
-				allowDoubleSpend: true,
-				tryToSign: true);
+				allowDoubleSpend: true);
 
 			// Double i, so we should be able to find a suitable cancel tx in a few iterations.
 			i *= 2;
@@ -49,24 +50,27 @@ public static class TransactionModifierWalletExtensions
 			// https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki
 			// The replacement transaction must also pay for its own bandwidth at or above the rate set by the node's minimum relay fee setting. For example, if the minimum relay fee is 1 satoshi/byte and the replacement transaction is 500 bytes total, then the replacement must pay a fee at least 500 satoshis higher than the sum of the originals.
 		}
-		while (originalFee + minRelayFeeRate.GetFee(cancelTransaction.Transaction.Transaction) >= cancelTransaction.Fee);
+		while (cancelTransaction.Psbt.TryGetVirtualSize(out var vsize) && originalFee + minRelayFeeRate.GetFee(vsize) >= cancelTransaction.Fee);
 
-		cancelTransaction.Transaction.SetCancellation();
+		// Sign after the loop to avoid unnecessary signing iterations
+		var signedCancelTransaction = cancelTransaction.Sign(keyChain);
+
+		signedCancelTransaction.Transaction.SetCancellation();
 
 		if (transactionToCancel.IsSpeedup)
 		{
-			cancelTransaction.Transaction.SetSpeedup();
+			signedCancelTransaction.Transaction.SetSpeedup();
 		}
 
 		var transactionToCancelFee = transactionToCancel.Transaction.GetFee(transactionToCancel.WalletInputs.Select(x => x.Coin).ToArray());
 		var transactionToCancelSentAmount = transactionToCancel.GetForeignOutputs(keyManager).Sum(x => x.TxOut.Value);
 		var transactionToCancelCost = transactionToCancelSentAmount + transactionToCancelFee;
-		if (transactionToCancelCost < cancelTransaction.Fee)
+		if (transactionToCancelCost < signedCancelTransaction.Fee)
 		{
-			throw new InvalidOperationException($"It'd cost more to cancel this transaction ({cancelTransaction.Fee}), than it costs to let this transaction happen ({transactionToCancelCost}).");
+			throw new InvalidOperationException($"It'd cost more to cancel this transaction ({signedCancelTransaction.Fee}), than it costs to let this transaction happen ({transactionToCancelCost}).");
 		}
 
-		return cancelTransaction;
+		return signedCancelTransaction;
 	}
 
 	public static async Task<SpeedUpTransactionResult> SpeedUpTransactionAsync(
@@ -188,14 +192,14 @@ public static class TransactionModifierWalletExtensions
 
 		var allowedInputs = transactionToSpeedUp.WalletInputs.Select(coin => coin.Outpoint);
 
-		BuildTransactionResult rbf = wallet.BuildTransaction(
-			password: wallet.Password,
+		UnsignedTransactionResult unsignedRbf = wallet.BuildTransaction(
 			payments: new PaymentIntent(payments),
 			feeStrategy: FeeStrategy.CreateFromFeeRate(rbfFeeRate),
 			allowUnconfirmed: true,
 			allowedInputs: allowedInputs,
-			allowDoubleSpend: true,
-			tryToSign: true);
+			allowDoubleSpend: true);
+		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+		var rbf = unsignedRbf.Sign(keyChain);
 
 		rbf.Transaction.Labels = LabelsArray.Merge(rbf.Transaction.Labels, transactionToSpeedUp.Labels);
 
@@ -329,25 +333,29 @@ public static class TransactionModifierWalletExtensions
 				$"{transactionToCpfp.GetHash()} has an effective fee rate of {cpfpInfo.EffectiveFeePerVSize} sat/vb, more than current priority fee of {bestFeeRate.SatoshiPerByte} s/vb. No need to CPFP.");
 		}
 
-		// Let's build a CPFP with best fee rate temporarily.
-		var tempTx = wallet.BuildChangelessTransaction(
+		// Let's build a CPFP with best fee rate temporarily to estimate its size.
+		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+		var tempUnsignedTx = wallet.BuildChangelessTransaction(
 			destination,
 			LabelsArray.Empty,
 			bestFeeRate,
-			allowedInputs,
-			tryToSign: true);
-		var tempTxSizeVBytes = tempTx.Transaction.Transaction.GetVirtualSize();
+			allowedInputs);
+
+		if (!tempUnsignedTx.Psbt.TryGetVirtualSize(out var tempTxSizeVBytes))
+		{
+			throw new InvalidOperationException("Cannot estimate CPFP transaction size.");
+		}
 
 		var totalSizeOfTheChain = ancestorsVSize + txSizeVBytes + tempTxSizeVBytes;
 		var missingFeeForBestFeeRate = (totalSizeOfTheChain * bestFeeRate.SatoshiPerByte) - feePaidByAncestorsAndTx;
 		var cpfpFeeRate = new FeeRate(missingFeeForBestFeeRate / tempTxSizeVBytes);
 
-		var cpfp = wallet.BuildChangelessTransaction(
+		var unsignedCpfp = wallet.BuildChangelessTransaction(
 			destination,
 			LabelsArray.Empty,
 			cpfpFeeRate,
-			allowedInputs,
-			tryToSign: true);
+			allowedInputs);
+		var cpfp = unsignedCpfp.Sign(keyChain);
 
 		cpfp.Transaction.SetSpeedup();
 
@@ -358,12 +366,12 @@ public static class TransactionModifierWalletExtensions
 		return new SpeedUpTransactionResult(transactionToCpfp, cpfp, originalEffectiveFeeRate, newEffectiveFeeRate);
 	}
 
-	private static void AssertMaxCpfpFee(SmartTransaction transactionToCpfp, BuildTransactionResult cpfp, KeyManager keyManager)
+	private static void AssertMaxCpfpFee(SmartTransaction transactionToCpfp, SignedTransactionResult cpfp, KeyManager keyManager)
 	{
 		// We want to ensure that the CPFP's fee is not too high.
 		var outputsToCpfpSum = transactionToCpfp.GetWalletOutputs(keyManager).Sum(x => x.Amount);
 
-		var spentOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Where(x => cpfp.Transaction.GetWalletInputs(keyManager).Contains(x)).Sum(x => x.Amount);
+		var spentOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Where(x => cpfp.SpentCoins.Contains(x)).Sum(x => x.Amount);
 		var totalReceivedOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Sum(x => x.Amount);
 		var totalSentOutputSum = transactionToCpfp.GetForeignOutputs(keyManager).Sum(x => x.TxOut.Value);
 
