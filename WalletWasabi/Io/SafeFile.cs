@@ -1,6 +1,5 @@
 using System.IO;
 using System.Text;
-using WalletWasabi.Helpers;
 
 namespace WalletWasabi.Io;
 
@@ -16,16 +15,6 @@ public static class SafeFile
 		public static string SafelyReadAllText(string filePath, Encoding encoding)
 		{
 			return Read(filePath, path => File.ReadAllText(path, encoding));
-		}
-
-		public static void SafelyWriteAllBytes(string filePath, byte[] content)
-		{
-			Write(filePath, path => File.WriteAllBytes(path, content));
-		}
-
-		public static byte[] SafelyReadAllBytes(string filePath)
-		{
-			return Read(filePath, File.ReadAllBytes);
 		}
 
 		private static void Write(string filePath, Action<string> write)

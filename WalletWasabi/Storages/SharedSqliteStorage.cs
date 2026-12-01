@@ -72,6 +72,26 @@ public class SharedSqliteStorage : IDisposable
 		using var connection = new SqliteConnection(connectionString);
 		connection.Open();
 
+		// Block headers.
+		using (var createCommand = connection.CreateCommand())
+		{
+			createCommand.CommandText = """
+				CREATE TABLE IF NOT EXISTS block_header (
+					block_height INTEGER NOT NULL PRIMARY KEY,
+					block_hash BLOB NOT NULL UNIQUE,
+					version INTEGER NOT NULL,
+					prev_block_hash BLOB NOT NULL,
+					merkle_root BLOB NOT NULL,
+					epoch_block_time INTEGER NOT NULL,
+					bits INTEGER NOT NULL,
+					nonce INTEGER NOT NULL
+				);
+				CREATE INDEX IF NOT EXISTS idx_block_header_prev_hash ON block_header(prev_block_hash);
+				""";
+			createCommand.ExecuteNonQuery();
+		}
+
+		// Compact block filters.
 		using (var createCommand = connection.CreateCommand())
 		{
 			createCommand.CommandText = """
