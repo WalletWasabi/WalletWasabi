@@ -477,8 +477,7 @@ public class P2pConnectionManager : IDisposable
 					networkCredential: null, streamIsolation: true));
 			}
 
-			node = await Node.ConnectAsync(_network, peerInfo.Endpoint, connParams)
-				.ConfigureAwait(false);
+			node = await Node.ConnectAsync(_network, peerInfo.Endpoint, connParams).ConfigureAwait(false);
 			await node.VersionHandshakeAsync(timeoutCts.Token).ConfigureAwait(false);
 
 			if (node.State != NodeState.HandShaked || cancellationToken.IsCancellationRequested)
