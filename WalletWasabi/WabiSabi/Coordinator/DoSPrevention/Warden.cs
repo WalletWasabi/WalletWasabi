@@ -26,18 +26,16 @@ public class Warden : BackgroundService
 		var offenders = new List<Offender>();
 		if (File.Exists(prisonFilePath))
 		{
-			try
+			foreach (var line in File.ReadAllLines(prisonFilePath))
 			{
-				foreach (var offender in File.ReadAllLines(prisonFilePath).Select(Offender.FromStringLine))
+				try
 				{
-					offenders.Add(offender);
+					offenders.Add(Offender.FromStringLine(line));
 				}
-			}
-			catch (Exception ex)
-			{
-				Logger.LogError(ex);
-				Logger.LogWarning($"Deleting {prisonFilePath}");
-				File.Delete(prisonFilePath);
+				catch (Exception ex)
+				{
+					Logger.LogWarning($"Skipped an unreadable line in '{prisonFilePath}': {ex.Message}");
+				}
 			}
 		}
 
