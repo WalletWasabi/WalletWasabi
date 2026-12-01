@@ -945,32 +945,24 @@ public class CoinJoinClient
 		}
 
 		var allMyInputsArePresent = alicesInTransaction.Length == registeredAliceClients.Length;
-		var mustSignAllInputs = allMyInputsArePresent && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs && !isCoordinatorTakingExtraFees;
-		if (!mustSignAllInputs)
+		var shouldSign = allMyInputsArePresent && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs && !isCoordinatorTakingExtraFees;
+
+		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
+
+		if (!shouldSign)
 		{
-			Logger.LogInfo(FormatLog("A subset of inputs will be signed.", roundState));
+			Logger.LogInfo(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
+			return (unsignedTx, []);
 		}
 
-		// Send signature.
 		var combinedToken = linkedCts.Token;
-		var alicesToSign = mustSignAllInputs || alicesInTransaction.IsEmpty
-			? alicesInTransaction
-			: alicesInTransaction.RemoveAt(_secureRandom.GetInt(0, alicesInTransaction.Length));
-
 		var delayBeforeSigning = TimeSpan.FromSeconds(roundState.CoinjoinState.Parameters.DelayTransactionSigning ? 50 : 0);
 		var signingStateStartTime = DateTimeOffset.UtcNow + delayBeforeSigning;
 
-		// Once our last witness reaches the coordinator it can broadcast the transaction, whether or not
-		// we get to know it: the response can be lost, the round can be cancelled, the app can be closed.
-		// So the payments have to leave the in-progress state.
-		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
-		if (mustSignAllInputs)
-		{
-			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
-		}
+		CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
 
-		var signingResult = await SignTransactionAsync(alicesToSign, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
-		var alicesThatSigned = signingResult.Match(_ => alicesToSign, failure => failure.AliceClientsThatSigned);
+		var signingResult = await SignTransactionAsync(alicesInTransaction, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
+		var alicesThatSigned = signingResult.Match(_ => alicesInTransaction, failure => failure.AliceClientsThatSigned);
 		Logger.LogInfo(FormatLog($"{alicesThatSigned.Length} out of {registeredAliceClients.Length} of your Alices have signed the coinjoin transaction.", roundState));
 
 		return (unsignedTx, alicesThatSigned);

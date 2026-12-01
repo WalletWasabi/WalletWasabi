@@ -100,9 +100,7 @@ public class CoinJoinClientTests
 
 		var (_, aliceClientsThatSigned) = await signingTask;
 
-		// Assert: With the fix, hasTooFewInputs = true (2 < 21), so mustSignAllInputs = false.
-		// With only 1 alice and mustSignAllInputs = false, the client signs with
-		// RemoveAt(random) which results in 0 signatures being sent.
+		// Assert: hasTooFewInputs = true (2 < 21), so the client refuses to sign.
 		Assert.Empty(aliceClientsThatSigned);
 		Assert.Equal(0, requestHandler.SignatureRequests);
 		Assert.Null(requestHandler.CapturedSignature);
