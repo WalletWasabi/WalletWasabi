@@ -51,8 +51,6 @@ public record WabiSabiConfig
 
 	public Money MaxRegistrableAmount { get; init; } = Money.Coins(43_000m);
 
-	public bool AllowNotedInputRegistration { get; init; } = true;
-
 	public TimeSpan StandardInputRegistrationTimeout { get; init; } = TimeSpan.FromHours(1);
 
 	public TimeSpan BlameInputRegistrationTimeout { get; init; } = TimeSpan.FromMinutes(3);
@@ -78,8 +76,6 @@ public record WabiSabiConfig
 	public double MinInputCountByBlameRoundMultiplier { get; init; } = 0.4;
 
 	public int MinInputCountByBlameRound => Math.Max(1, (int)(MaxInputCountByRound * MinInputCountByBlameRoundMultiplier));
-
-	public int RoundDestroyerThreshold { get; init; } = 375;
 
 	public ExtPubKey CoordinatorExtPubKey { get; init; } = NBitcoinHelpers.BetterParseExtPubKey(Constants.WabiSabiFallBackCoordinatorExtPubKey);
 

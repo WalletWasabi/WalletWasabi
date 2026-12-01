@@ -24,8 +24,7 @@ public enum EndRoundState
 	NotAllAlicesSign,
 	AbortedNotEnoughAlicesSigned,
 	AbortedNotAllAlicesConfirmed,
-	AbortedLoadBalancing,
-	AbortedDoubleSpendingDetected = AbortedNotAllAlicesConfirmed
+	AbortedLoadBalancing
 }
 
 public class Round
