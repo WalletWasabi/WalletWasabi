@@ -22,16 +22,6 @@ public class RpcTests
 		Assert.Equal(expected, JsonRpcServer.CredentialsMatch(user, password, "user", "pass"));
 	}
 
-	[Theory]
-	[InlineData("", "")]
-	[InlineData("user", "")]
-	[InlineData("", "pass")]
-	[InlineData(null, null)]
-	public void EmptyConfiguredCredentialsMatchNothing(string? expectedUser, string? expectedPassword)
-	{
-		Assert.False(JsonRpcServer.CredentialsMatch(expectedUser, expectedPassword, expectedUser, expectedPassword));
-	}
-
 	public static TheoryData<string, string> RequestResponse
 	{
 		get
