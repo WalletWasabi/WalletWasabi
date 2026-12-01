@@ -371,7 +371,7 @@ public static class TransactionModifierWalletExtensions
 		// We want to ensure that the CPFP's fee is not too high.
 		var outputsToCpfpSum = transactionToCpfp.GetWalletOutputs(keyManager).Sum(x => x.Amount);
 
-		var spentOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Where(x => cpfp.Transaction.GetWalletInputs(keyManager).Contains(x)).Sum(x => x.Amount);
+		var spentOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Where(x => cpfp.SpentCoins.Contains(x)).Sum(x => x.Amount);
 		var totalReceivedOutputSum = transactionToCpfp.GetWalletOutputs(keyManager).Sum(x => x.Amount);
 		var totalSentOutputSum = transactionToCpfp.GetForeignOutputs(keyManager).Sum(x => x.TxOut.Value);
 

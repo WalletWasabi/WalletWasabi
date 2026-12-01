@@ -249,6 +249,8 @@ public class WasabiJsonRpcService : IJsonRpcService
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
@@ -259,7 +261,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowUnconfirmed: true,
 			allowedInputs: coins);
 
-		// Sign the transaction if password provided and wallet is not watch-only
+		// Sign the transaction if wallet is not watch-only
 		if (ActiveWallet!.KeyChain is {} signer)
 		{
 			var signedResult = result.Sign(signer);
@@ -283,6 +285,8 @@ public class WasabiJsonRpcService : IJsonRpcService
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
@@ -293,7 +297,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowUnconfirmed: true,
 			allowedInputs: coins);
 
-		// Sign the transaction if password provided and wallet is not watch-only
+		// Sign the transaction if wallet is not watch-only
 		if (ActiveWallet!.KeyChain is {} signer)
 		{
 			var signedResult = result.Sign(signer);
@@ -655,7 +659,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	{
 		if (!activeWallet.IsLoggedIn && !activeWallet.TryLogin(password))
 		{
-			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase to start coinjoining.");
+			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase.");
 		}
 	}
 
