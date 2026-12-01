@@ -647,6 +647,12 @@ public class Global
 			? Config.JsonRpcServerPrefixes.Append("http://127.0.0.1:37129/").ToArray()
 			: Config.JsonRpcServerPrefixes;
 
+		if (Config.JsonRpcServerEnabled && (string.IsNullOrEmpty(Config.JsonRpcUser) || string.IsNullOrEmpty(Config.JsonRpcPassword)))
+		{
+			Logger.LogWarning($"{nameof(JsonRpcServer)} is not started because {nameof(Config.JsonRpcUser)} or {nameof(Config.JsonRpcPassword)} is empty.");
+			return;
+		}
+
 		var jsonRpcServerConfig = new JsonRpcServerConfiguration(Config.JsonRpcServerEnabled, Config.JsonRpcUser, Config.JsonRpcPassword, prefixes, Config.Network);
 		if (jsonRpcServerConfig.IsEnabled)
 		{
