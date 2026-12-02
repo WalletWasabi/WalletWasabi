@@ -966,7 +966,8 @@ public class CoinJoinClient
 		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
 		if (mustSignAllInputs)
 		{
-			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
+			var spentOutputs = signingState.SortedInputs.Select(c => c.TxOut).ToImmutableArray();
+			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray(), spentOutputs));
 		}
 
 		var signingResult = await SignTransactionAsync(alicesToSign, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);

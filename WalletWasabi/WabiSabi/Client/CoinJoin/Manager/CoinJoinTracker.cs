@@ -70,6 +70,7 @@ public class CoinJoinTracker : IDisposable
 				// This captures the txId immediately so we can reconcile later if the round
 				// outcome is unknown.
 				Wallet.BatchedPayments.MovePaymentsToSigned(transactionSigned.TransactionId, transactionSigned.Inputs);
+				Wallet.TransactionProcessor.RegisterSpentOutputs(transactionSigned.TransactionId, transactionSigned.SpentOutputs);
 				break;
 
 			case RoundEnded roundEnded:
