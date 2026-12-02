@@ -1,135 +1,95 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NBitcoin;
+using NBitcoin.Protocol;
 using WalletWasabi.BitcoinP2p;
-using WalletWasabi.Blockchain.Blocks;
+using WalletWasabi.Blockchain.TransactionBroadcasting;
 using WalletWasabi.Blockchain.Transactions;
-using WalletWasabi.Helpers;
+using WalletWasabi.IntegrationTests.Infrastructure;
 using WalletWasabi.Models;
 using WalletWasabi.Services;
-using WalletWasabi.IntegrationTests.Infrastructure;
 using Xunit;
-using WalletWasabi.Storages;
 
 namespace WalletWasabi.IntegrationTests.BitcoinCore.Tests;
 
 public class P2pBasedTests
 {
 	[Fact]
-	public async Task MempoolNotifiesAsync()
+	public async Task BroadcastsOwnTransactionAndIgnoresOthersAsync()
 	{
-		string dir = await GetEmptyWorkDirAsync();
-
 		var coreNode = await TestNodeBuilder.CreateAsync();
-		using var node = await coreNode.CreateNewP2pNodeAsync();
+		using var wasabiNode = await coreNode.CreateNewP2pNodeAsync();
+		using var observerNode = await coreNode.CreateNewP2pNodeAsync();
 
 		try
 		{
 			var network = coreNode.Network;
 			var rpc = coreNode.RpcClient;
-
-			var walletName = "wallet";
-			await rpc.CreateWalletAsync(walletName);
-
-			var filterHeaderChain = new FilterHeaderChain();
-			using var transactionStore = new AllTransactionStore(Path.Combine(dir, "transactionStore"), network);
-			await transactionStore.InitializeAsync(CancellationToken.None);
-
-			using var sharedSqliteStorage = SharedSqliteStorage.FromFile(Path.Combine(dir, "Shared.sqlite"));
-			var blockFilterSqliteRepository = new BlockFilterSqliteRepository(sharedSqliteStorage.GetConnectionFactory());
-
-			var filterManager = new FilterManager(network, filterHeaderChain, blockFilterSqliteRepository, TestNodeBuilder.EventBus);
-			await filterManager.InitializeAsync(new Height.ChainHeight(0u), CancellationToken.None);
-
-			var mempoolService = coreNode.MempoolService;
-
+			await rpc.CreateWalletAsync("wallet");
 			await rpc.GenerateAsync(blockCount: 101);
 
-			node.Behaviors.Add(new P2pBehavior(mempoolService));
-			await node.VersionHandshakeAsync();
+			using var key = new Key();
+			var address = key.PubKey.GetAddress(ScriptPubKeyType.Segwit, network);
+			var fundingTx = await rpc.GetRawTransactionAsync(await rpc.SendToAddressAsync(address, Money.Coins(1)));
+			await rpc.GenerateAsync(blockCount: 1);
 
-			// TODO: It's unclear why it helps the test to pass.
-			await Task.Delay(3000);
+			var coin = fundingTx.Outputs.AsCoins().Single(x => x.ScriptPubKey == address.ScriptPubKey);
+			var ownTx = network.CreateTransactionBuilder()
+				.AddCoins(coin)
+				.AddKeys(key)
+				.SendAll(address)
+				.SubtractFees()
+				.SendFees(Money.Satoshis(1000))
+				.BuildTransaction(sign: true);
 
-			using var k = new Key();
-			var address = k.PubKey.GetAddress(ScriptPubKeyType.Segwit, network);
+			// The event bus is shared with the tests that run in parallel, so remember which transactions were reported.
+			var reportedTransactions = new ConcurrentBag<uint256>();
+			using var subscription = TestNodeBuilder.EventBus.Subscribe<NewTransactionInMempool>(e => reportedTransactions.Add(e.Transaction.GetHash()));
 
-			// Number of transactions to send.
-			const int TransactionsCount = 3;
-
-			using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-			var awaiter = TestNodeBuilder.EventBus.WaitForAsync<NewTransactionInMempool, SmartTransaction>(TransactionsCount, e => e.Transaction, cts.Token);
-
-			var txHashesTasks = new Task<uint256>[TransactionsCount];
-
-			// Add to the batch 3 RPC commands: Send 1 coin to the same address.
-			for (int i = 0; i < TransactionsCount; i++)
+			// The observer only tells us when the node has announced both transactions to its peers.
+			var announced = 0;
+			var bothAnnounced = new TaskCompletionSource();
+			observerNode.MessageReceived += (_, message) =>
 			{
-				Task<uint256> txidTask = rpc.SendToAddressAsync(address, Money.Coins(1));
-				txHashesTasks[i] = txidTask;
+				if (message.Message.Payload is InvPayload inv && Interlocked.Add(ref announced, inv.Inventory.Count(x => x.Type.HasFlag(InventoryType.MSG_TX))) >= 2)
+				{
+					bothAnnounced.TrySetResult();
+				}
+			};
+
+			wasabiNode.Behaviors.Add(new P2pBehavior(coreNode.MempoolService));
+			using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+			foreach (var node in new[] { wasabiNode, observerNode })
+			{
+				// The node only announces transactions to a peer after it has processed the peer's verack.
+				await node.VersionHandshakeAsync();
+				node.PingPong(cts.Token);
 			}
 
-			var txHashes = await Task.WhenAll(txHashesTasks);
+			// A transaction of somebody else.
+			var foreignTxId = await rpc.SendToAddressAsync(address, Money.Coins(1));
 
-			// Wait until the mempool service receives all the sent transactions.
-			var mempoolSmartTxs = await awaiter;
+			// Our transaction: we announce it and the node asks for it.
+			var entry = coreNode.MempoolService.GetOrAdd(new SmartTransaction(ownTx, Height.Mempool));
+			await wasabiNode.SendMessageAsync(new InvPayload(ownTx));
+			await entry.BroadcastCompleted.Task.WaitAsync(cts.Token);
 
-			// Check that all the received transaction hashes are in the set of sent transaction hashes.
-			foreach (var tx in mempoolSmartTxs)
-			{
-				Assert.Contains(tx.GetHash(), txHashes);
-			}
+			await bothAnnounced.Task.WaitAsync(cts.Token);
+			wasabiNode.PingPong(cts.Token);
+
+			var mempool = await rpc.GetRawMempoolAsync(cts.Token);
+			Assert.Contains(ownTx.GetHash(), mempool);
+			Assert.Contains(foreignTxId, mempool);
+			Assert.DoesNotContain(foreignTxId, reportedTransactions);
 		}
 		finally
 		{
-			node.DisconnectAsync();
+			wasabiNode.DisconnectAsync();
+			observerNode.DisconnectAsync();
 			await coreNode.TryStopAsync();
 		}
-	}
-
-	private static async Task<string> GetEmptyWorkDirAsync()
-	{
-		var dataDir = EnvironmentHelpers.GetDataDir(Path.Combine("WalletWasabi", "IntegrationTests"));
-		var workDir = Path.Combine(dataDir, nameof(P2pBasedTests), nameof(MempoolNotifiesAsync));
-
-		if (Directory.Exists(workDir))
-		{
-			await IoHelpers.TryDeleteDirectoryAsync(workDir).ConfigureAwait(false);
-		}
-
-		Directory.CreateDirectory(workDir);
-		return workDir;
-	}
-}
-
-public static class EventBusExtensions
-{
-	public static Task<TResult[]> WaitForAsync<TEvent, TResult>(this EventBus eventBus, int count, Func<TEvent, TResult> conv, CancellationToken cancellationToken) where TEvent : notnull
-	{
-		var events = new ConcurrentQueue<TEvent>();
-		var completion = new TaskCompletionSource<TResult[]>();
-		var subscription = eventBus.Subscribe<TEvent>(e =>
-		{
-			events.Enqueue(e);
-
-			if (events.Count == count)
-			{
-				completion.SetResult(events.Select(conv).ToArray());
-			}
-		});
-
-		return completion.Task
-			.WithCancellation(cancellationToken)
-			.ContinueWith(r =>
-				{
-					subscription.Dispose();
-					return r.Result;
-				},
-				cancellationToken);
 	}
 }
