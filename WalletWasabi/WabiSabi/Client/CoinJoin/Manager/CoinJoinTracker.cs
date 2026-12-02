@@ -42,7 +42,8 @@ public class CoinJoinTracker : IDisposable
 	public bool IsCompleted => CoinJoinTask.IsCompleted;
 	public bool InCriticalCoinJoinState { get; private set; }
 	public bool IsStopped { get; set; }
-	public List<CoinBanned> BannedCoins { get; private set; } = new();
+	public List<CoinBanned> BannedCoins { get; } = new();
+	public CoordinatorBanned? CoordinatorMisbehavior { get; private set; }
 
 	public void Stop()
 	{
@@ -84,6 +85,10 @@ public class CoinJoinTracker : IDisposable
 
 			case CoinBanned coinBanned:
 				BannedCoins.Add(coinBanned);
+				break;
+
+			case CoordinatorBanned coordinatorBanned:
+				CoordinatorMisbehavior = coordinatorBanned;
 				break;
 		}
 

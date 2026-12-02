@@ -141,6 +141,7 @@ public class Global
 	private TorManager? _torManager;
 	private readonly IRPCClient? _bitcoinRpcClient;
 	private CoinPrison? _coinPrison;
+	private CoordinatorPrison? _coordinatorPrison;
 	private readonly ConcurrentChain _blockHeaders;
 	private readonly Timer _ticker;
 	private readonly ComposedDisposable _disposables = new();
@@ -710,6 +711,9 @@ public class Global
 		_coinPrison = CoinPrison.CreateOrLoadFromFile(prisonForCoordinator);
 		_coinPrison.DisposeUsing(_disposables);
 
+		_coordinatorPrison = CoordinatorPrison.CreateOrLoadFromFile(DataDir);
+		_coordinatorPrison.DisposeUsing(_disposables);
+
 		EventBus
 			.Subscribe<WalletLoaded>(e => _coinPrison.UpdateWallet(e.Wallet))
 			.DisposeUsing(_disposables);
@@ -736,8 +740,8 @@ public class Global
 			.DisposeUsing(_disposables);
 
 		Func<string, WabiSabiHttpApiClient> wabiSabiHttpClientFactory = (identity) => new WabiSabiHttpApiClient(identity, coordinatorHttpClientFactory);
-		var coinJoinConfiguration = new CoinJoinConfiguration(Config.CoordinatorIdentifier, Config.MaxCoinjoinMiningFeeRate, Config.AbsoluteMinInputCount, AllowSoloCoinjoining: false);
-		HostedServices.Register<CoinJoinManager>(() => new CoinJoinManager(WalletManager.GetWalletsAsync, new RoundStateProvider(roundUpdater), wabiSabiHttpClientFactory, coinJoinConfiguration, _coinPrison, CreateInputVerifier(), EventBus), "CoinJoin Manager");
+		var coinJoinConfiguration = new CoinJoinConfiguration(coordinatorUri, Config.CoordinatorIdentifier, Config.MaxCoinjoinMiningFeeRate, Config.AbsoluteMinInputCount, AllowSoloCoinjoining: false);
+		HostedServices.Register<CoinJoinManager>(() => new CoinJoinManager(WalletManager.GetWalletsAsync, new RoundStateProvider(roundUpdater), wabiSabiHttpClientFactory, coinJoinConfiguration, _coinPrison, _coordinatorPrison!, CreateInputVerifier(), EventBus), "CoinJoin Manager");
 	}
 
 	private List<IBroadcaster> CreateBroadcasters(P2pNodeListProvider p2PNodeListProvider, MempoolService mempoolService)

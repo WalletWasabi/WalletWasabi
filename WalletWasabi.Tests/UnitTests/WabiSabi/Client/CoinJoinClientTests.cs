@@ -83,7 +83,7 @@ public class CoinJoinClientTests
 			outputProvider: null!,
 			roundStateProvider,
 			new CoinJoinCoinSelector(consolidationMode: true, anonScoreTarget: int.MaxValue, semiPrivateThreshold: 0).SelectCoinsForRound,
-			new CoinJoinConfiguration(roundParameters.CoordinationIdentifier, 150m, AbsoluteMinInputCount: 21, AllowSoloCoinjoining: false),
+			new CoinJoinConfiguration(new Uri("http://test-coordinator.local"), roundParameters.CoordinationIdentifier, 150m, AbsoluteMinInputCount: 21, AllowSoloCoinjoining: false),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider());
 
@@ -290,7 +290,7 @@ public class CoinJoinClientTests
 			outputProvider: null!,
 			roundStateProvider,
 			new CoinJoinCoinSelector(consolidationMode: true, anonScoreTarget: int.MaxValue, semiPrivateThreshold: 0).SelectCoinsForRound,
-			new CoinJoinConfiguration("CoinJoinCoordinatorIdentifier", 150m, AbsoluteMinInputCount: 2, AllowSoloCoinjoining: false),
+			new CoinJoinConfiguration(new Uri("http://test-coordinator.local"), "CoinJoinCoordinatorIdentifier", 150m, AbsoluteMinInputCount: 2, AllowSoloCoinjoining: false),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider());
 }

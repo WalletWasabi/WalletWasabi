@@ -23,6 +23,7 @@ public class CoinJoinManager : BackgroundService
 		Func<string, IWabiSabiApiRequestHandler> arenaRequestHandlerFactory,
 		CoinJoinConfiguration coinJoinConfiguration,
 		CoinPrison coinPrison,
+		CoordinatorPrison coordinatorPrison,
 		InputVerifier inputVerifier,
 		EventBus eventBus)
 	{
@@ -32,6 +33,7 @@ public class CoinJoinManager : BackgroundService
 		_roundStatusProvider = roundStatusProvider;
 		_coinJoinConfiguration = coinJoinConfiguration;
 		_coinPrison = coinPrison;
+		_coordinatorPrison = coordinatorPrison;
 		_inputVerifier = inputVerifier;
 		_serverTipHeightChangeSubscription = eventBus.Subscribe<NetworkTipHeightChanged>(h => _serverTipHeight = h.Height);
 		_mailboxProcessor = new MailboxProcessor<CoinJoinCommand>(nameof(CoinJoinManager), HandleCoinJoinCommandsAsync, cancellationToken: _stopCts.Token);
@@ -45,6 +47,7 @@ public class CoinJoinManager : BackgroundService
 	private Func<string, IWabiSabiApiRequestHandler> ArenaRequestHandlerFactory { get; }
 	private readonly RoundStateProvider _roundStatusProvider;
 	private readonly CoinPrison _coinPrison;
+	private readonly CoordinatorPrison _coordinatorPrison;
 	private readonly InputVerifier _inputVerifier;
 	private readonly CoinRefrigerator _coinRefrigerator = new();
 	private readonly CoinJoinConfiguration _coinJoinConfiguration;
@@ -157,6 +160,12 @@ public class CoinJoinManager : BackgroundService
 	private void HandleStartCoinJoinCommand(StartCoinJoinCommand startCommand, CoinJoinTrackerFactory coinJoinTrackerFactory)
 	{
 		var walletToStart = startCommand.Wallet;
+
+		if (_coordinatorPrison.IsBanned(_coinJoinConfiguration.CoordinatorUri))
+		{
+			NotifyCoinJoinStartError(walletToStart, CoinjoinError.CoordinatorBanned);
+			return;
+		}
 
 		if (_state.TrackedCoinJoins.TryGetValue(walletToStart.WalletId, out var tracker))
 		{
@@ -536,9 +545,10 @@ public class CoinJoinManager : BackgroundService
 		catch (CoinJoinClientException clientException)
 		{
 			cjClientException = clientException;
-			if (cjClientException.CoinjoinError is CoinjoinError.CoordinatorLiedAboutInputs)
+			if (cjClientException.CoinjoinError is CoinjoinError.CoordinatorLiedAboutInputs or CoinjoinError.CoordinatorMisbehavior)
 			{
 				Logger.LogError(cjClientException);
+				_coordinatorPrison.Ban(_coinJoinConfiguration.CoordinatorUri);
 				forceStop = true;
 			}
 			else
@@ -590,6 +600,12 @@ public class CoinJoinManager : BackgroundService
 			{
 				_coinPrison.Ban(info.Coin, info.BanUntilUtc);
 			}
+		}
+
+		// If coordinator misbehavior was detected, ban the coordinator
+		if (finishedCoinJoin.CoordinatorMisbehavior is { } misbehavior)
+		{
+			_coordinatorPrison.Ban(misbehavior.CoordinatorUri);
 		}
 
 		NotifyCoinJoinCompletion(finishedCoinJoin);
@@ -823,4 +839,4 @@ public class CoinJoinManager : BackgroundService
 	}
 }
 
-public record CoinJoinConfiguration(string CoordinatorIdentifier,  decimal MaxCoinJoinMiningFeeRate, int AbsoluteMinInputCount, bool AllowSoloCoinjoining);
+public record CoinJoinConfiguration(Uri CoordinatorUri, string CoordinatorIdentifier, decimal MaxCoinJoinMiningFeeRate, int AbsoluteMinInputCount, bool AllowSoloCoinjoining);

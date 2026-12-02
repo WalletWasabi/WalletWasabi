@@ -1,4 +1,6 @@
 using WalletWasabi.Services;
+using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
+using WalletWasabi.WabiSabi.Client.StatusChangedEvents;
 using WalletWasabi.WabiSabi.Coordinator.PostRequests;
 using WalletWasabi.WabiSabi.Coordinator.Rounds;
 using WalletWasabi.WabiSabi.Models;
@@ -108,7 +110,8 @@ public static class RoundStateUpdater
 
 		if (newRoundStates.Any(r => !r.IsRoundIdMatching()))
 		{
-			throw new InvalidOperationException(
+			throw new CoinJoinClientException(
+				CoinjoinError.CoordinatorMisbehavior,
 				"Coordinator is cheating by creating rounds that do not match the parameters.");
 		}
 

@@ -785,8 +785,8 @@ public class CoinJoinClient
 				if (!restrictions.PreviousRoundSignedCoins.Any(c => c.Outpoint == inputCoin.Outpoint))
 				{
 					// Blame rounds must contain only coins that were in the previous round. If a coin is not whitelisted, it means that the coordinator is trying to cheat.
-					Logger.LogWarning(FormatLog($"Coin '{inputCoin.Outpoint}' is not whitelisted for this round. Is coordinator cheating?", roundState));
-					throw new InvalidOperationException($"Round ({roundState.Id}) contains coin '{inputCoin.Outpoint}' that is not allowed.");
+					Logger.LogWarning(FormatLog($"Coin '{inputCoin.Outpoint}' is not whitelisted for this round. Coordinator is cheating.", roundState));
+					throw new CoinJoinClientException(CoinjoinError.CoordinatorMisbehavior, $"Round ({roundState.Id}) contains coin '{inputCoin.Outpoint}' that is not allowed.");
 				}
 			}
 		}
@@ -951,7 +951,8 @@ public class CoinJoinClient
 
 		if (!shouldSign)
 		{
-			Logger.LogInfo(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
+			Logger.LogWarning(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
+			CoinJoinClientProgress.SafeInvoke(this, new CoordinatorBanned(_coinJoinConfiguration.CoordinatorUri));
 			return (unsignedTx, []);
 		}
 
