@@ -89,6 +89,12 @@ public class TransactionProcessor(
 			return result;
 		}
 
+		// Consensus forbids duplicate inputs; reject malformed unconfirmed transactions before they can corrupt CoinsRegistry.
+		if (!tx.Confirmed && tx.Transaction.Inputs.Select(x => x.PrevOut).Distinct().Count() != tx.Transaction.Inputs.Count)
+		{
+			return result;
+		}
+
 		uint256 txId = tx.GetHash();
 
 		// Unconfirmed transactions come from untrusted peers, so never let one spend our coins without our signatures.
@@ -134,6 +140,12 @@ public class TransactionProcessor(
 
 			var doubleSpentTransactions = doubleSpentCoins.Select(x => x.SpenderTransaction!).Concat(doubleSpentSpenders.Select(x => x.Transaction)).ToHashSet();
 
+			// An unconfirmed transaction cannot replace or double-spend an already-confirmed transaction.
+			if (!tx.Confirmed && doubleSpentTransactions.Any(x => x.Confirmed))
+			{
+				return result;
+			}
+
 			if (doubleSpentTransactions.Count > 0)
 			{
 				tx.SetReplacement();
@@ -144,18 +156,18 @@ public class TransactionProcessor(
 				// if the received transaction is spending at least one input already
 				// spent by a previous unconfirmed transaction then it is not considered a double
 				// spending transaction but a replacement transaction.
-				var isReplacementTx = doubleSpentSpenders.Count != 0;
-				if (isReplacementTx)
+				foreach (var replacedTxId in doubleSpentTransactions.Select(x => x.GetHash()).Where(id => id != txId))
 				{
-					// Undo the replaced transaction by removing the coins it created (if other coin
-					// spends it, remove that too and so on) and restoring those that it replaced.
-					// After undoing the replaced transaction it will process the replacement transaction.
-					var replacedTxId = doubleSpentSpenders.First().TransactionId;
+					// Undo the replaced transactions by removing the coins they created (if other coin
+					// spends it, remove that too and so on) and restoring those that they replaced.
+					// After undoing the replaced transactions it will process the replacement transaction.
 					var (replaced, restored) = Coins.Undo(replacedTxId);
 
 					result.ReplacedCoins.AddRange(replaced);
 					result.RestoredCoins.AddRange(restored);
 				}
+
+				result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
 			}
 			else // new confirmation always enjoys priority
 			{
