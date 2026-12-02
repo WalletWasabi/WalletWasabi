@@ -35,8 +35,14 @@ public class CoinJoinManager : BackgroundService
 		_coinPrison = coinPrison;
 		_coordinatorPrison = coordinatorPrison;
 		_inputVerifier = inputVerifier;
-		_serverTipHeightChangeSubscription = eventBus.Subscribe<NetworkTipHeightChanged>(h => _serverTipHeight = h.Height);
+		_eventBus = eventBus;
 		_mailboxProcessor = new MailboxProcessor<CoinJoinCommand>(nameof(CoinJoinManager), HandleCoinJoinCommandsAsync, cancellationToken: _stopCts.Token);
+		_serverTipHeightChangeSubscription = eventBus.Subscribe<NetworkTipHeightChanged>(h => _serverTipHeight = h.Height);
+		_coordinatorMisbehaviorSubscription = eventBus.Subscribe<CoordinatorMisbehaviorDetected>(e =>
+		{
+			_coordinatorPrison.Ban(e.CoordinatorUri);
+			_mailboxProcessor.Post(new StopAllCoinJoinsCommand());
+		});
 	}
 
 	public event EventHandler<StatusChangedEventArgs>? StatusChanged;
@@ -60,6 +66,8 @@ public class CoinJoinManager : BackgroundService
 		: CoinJoinClientState.Idle;
 
 	private readonly IDisposable _serverTipHeightChangeSubscription;
+	private readonly IDisposable _coordinatorMisbehaviorSubscription;
+	private readonly EventBus _eventBus;
 
 	private static bool IsUnderPlebStop(SmartCoin[] coinCandidates, Money plebStopThreshold) => coinCandidates.Sum(x => x.Amount) < plebStopThreshold;
 
@@ -135,6 +143,10 @@ public class CoinJoinManager : BackgroundService
 
 					case StopCoinJoinCommand stopCommand:
 						HandleStopCoinJoinCommand(stopCommand);
+						break;
+
+					case StopAllCoinJoinsCommand:
+						HandleStopAllCoinJoinsCommand();
 						break;
 				}
 			}
@@ -276,6 +288,23 @@ public class CoinJoinManager : BackgroundService
 		else if (autoStartRemoved)
 		{
 			NotifyWalletStoppedCoinJoin(walletToStop);
+		}
+	}
+
+	private void HandleStopAllCoinJoinsCommand()
+	{
+		Logger.LogWarning("Stopping all coinjoins.");
+
+		foreach (var (_, trackedAutoStart) in _state.TrackedAutoStarts)
+		{
+			trackedAutoStart.CancellationTokenSource.Cancel();
+			trackedAutoStart.CancellationTokenSource.Dispose();
+		}
+		_state.TrackedAutoStarts.Clear();
+
+		foreach (var (_, coinJoinTracker) in _state.TrackedCoinJoins)
+		{
+			coinJoinTracker.Stop();
 		}
 	}
 
@@ -548,7 +577,7 @@ public class CoinJoinManager : BackgroundService
 			if (cjClientException.CoinjoinError is CoinjoinError.CoordinatorLiedAboutInputs or CoinjoinError.CoordinatorMisbehavior)
 			{
 				Logger.LogError(cjClientException);
-				_coordinatorPrison.Ban(_coinJoinConfiguration.CoordinatorUri);
+				_eventBus.Publish(new CoordinatorMisbehaviorDetected(_coinJoinConfiguration.CoordinatorUri));
 				forceStop = true;
 			}
 			else
@@ -605,7 +634,7 @@ public class CoinJoinManager : BackgroundService
 		// If coordinator misbehavior was detected, ban the coordinator
 		if (finishedCoinJoin.CoordinatorMisbehavior is { } misbehavior)
 		{
-			_coordinatorPrison.Ban(misbehavior.CoordinatorUri);
+			_eventBus.Publish(new CoordinatorMisbehaviorDetected(misbehavior.CoordinatorUri));
 		}
 
 		NotifyCoinJoinCompletion(finishedCoinJoin);
@@ -804,12 +833,14 @@ public class CoinJoinManager : BackgroundService
 		_mailboxProcessor.Dispose();
 		_stopCts.Dispose();
 		_serverTipHeightChangeSubscription.Dispose();
+		_coordinatorMisbehaviorSubscription.Dispose();
 		base.Dispose();
 	}
 
-	private record CoinJoinCommand(Wallet Wallet);
-	private record StartCoinJoinCommand(Wallet Wallet, Wallet OutputWallet, bool StopWhenAllMixed, bool OverridePlebStop) : CoinJoinCommand(Wallet);
-	private record StopCoinJoinCommand(Wallet Wallet) : CoinJoinCommand(Wallet);
+	private abstract record CoinJoinCommand;
+	private record StartCoinJoinCommand(Wallet Wallet, Wallet OutputWallet, bool StopWhenAllMixed, bool OverridePlebStop) : CoinJoinCommand;
+	private record StopCoinJoinCommand(Wallet Wallet) : CoinJoinCommand;
+	private record StopAllCoinJoinsCommand : CoinJoinCommand;
 
 	private record TrackedAutoStart(Task Task, bool StopWhenAllMixed, bool OverridePlebStop, Wallet OutputWallet, CancellationTokenSource CancellationTokenSource);
 	private record CoinJoinClientStateHolder(CoinJoinClientState CoinJoinClientState, bool StopWhenAllMixed, bool OverridePlebStop, Wallet OutputWallet);

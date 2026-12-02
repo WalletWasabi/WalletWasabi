@@ -256,9 +256,11 @@ public class RoundStateUpdaterForTesting
 			await using var ticker = autoUpdate
 				? new Timer(_ => mailbox.Post(new RoundUpdateMessage.UpdateMessage(DateTime.UtcNow)), null, TimeSpan.Zero, TimeSpan.FromSeconds(1))
 				: null;
+			var coordinatorUri = new Uri("https://test.coordinator");
+			var eventBus = new EventBus();
 			var process = EventDriven(
 				new RoundsState(DateTime.UtcNow, TimeSpan.Zero, new Dictionary<uint256, RoundState>(), ImmutableList<RoundStateAwaiter>.Empty),
-				RoundStateUpdater.Create(api));
+				RoundStateUpdater.Create(api, coordinatorUri, eventBus));
 			await process(mailbox, token).ConfigureAwait(false);
 		}, cancellationToken);
 }

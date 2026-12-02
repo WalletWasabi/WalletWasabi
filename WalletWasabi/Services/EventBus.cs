@@ -142,3 +142,4 @@ public record BlockHeadersTipChanged(uint Height);
 public record BlockDownloaded(uint Height);
 public record PaymentBatchChanged(IReadOnlyList<Payment> Payments);
 public record CoinjoinCostsAdded(string WalletName, uint256 TransactionId, CoinjoinCosts Costs);
+public record CoordinatorMisbehaviorDetected(Uri CoordinatorUri);

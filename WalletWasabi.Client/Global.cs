@@ -733,7 +733,7 @@ public class Global
 			Service("WabiSabi Rounds Updater",
 				EventDriven(
 					new RoundsState(DateTime.UtcNow, RoundStateProvider.QueryFrequency, new Dictionary<uint256, RoundState>(), []),
-					RoundStateUpdater.Create(wabiSabiStatusProvider))),
+					RoundStateUpdater.Create(wabiSabiStatusProvider, coordinatorUri, EventBus ))),
 			_stoppingCts.Token);
 		roundUpdater.DisposeUsing(_disposables);
 		EventBus.Subscribe<Tick>(_ => roundUpdater.Post(new RoundUpdateMessage.UpdateMessage(DateTime.UtcNow)))
