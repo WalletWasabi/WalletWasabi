@@ -5,7 +5,7 @@ public abstract record CoinJoinResult;
 public record SuccessfulCoinJoinResult(
 	ImmutableList<SmartCoin> Coins,
 	ImmutableList<Script> OutputScripts,
-	Transaction UnsignedCoinJoin,
+	Transaction CoinJoin,
 	CoinjoinCosts Costs) : CoinJoinResult;
 
 public record FailedCoinJoinResult : CoinJoinResult;
