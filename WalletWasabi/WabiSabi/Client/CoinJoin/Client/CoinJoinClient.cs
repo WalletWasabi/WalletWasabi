@@ -945,8 +945,8 @@ public class CoinJoinClient
 		}
 
 		var allMyInputsArePresent = alicesInTransaction.Length == registeredAliceClients.Length;
-		var isCoordinatorMisbehaving = !allMyInputsArePresent || !allMyOutputsArePresent || isCoordinatorTakingExtraFees;
-		var shouldSign = !isCoordinatorMisbehaving && !isItForbiddenSoloCoinjoining && !hasTooFewInputs;
+		var isCoordinatorMisbehaving = !allMyInputsArePresent || isCoordinatorTakingExtraFees;
+		var shouldSign = !isCoordinatorMisbehaving && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs;
 
 		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
 
