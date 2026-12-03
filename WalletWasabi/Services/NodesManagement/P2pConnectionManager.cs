@@ -839,7 +839,7 @@ public class P2pConnectionManager : IDisposable
 				discoveredAt: now,
 				lastSeen: now);
 
-			Logger.LogDebug($"Connected to endpoint '{endpoint}'");
+			Logger.LogTrace($"Connected to endpoint '{endpoint}'");
 			_discoveryCoordinator?.Post(new PeerDiscoveredMessage(peer));
 		}
 		catch (Exception e)
