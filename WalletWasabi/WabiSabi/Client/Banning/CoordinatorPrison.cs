@@ -15,8 +15,6 @@ public class CoordinatorPrison : IDisposable
 		_bannedCoordinators = bannedCoordinators;
 	}
 
-	public event EventHandler<BannedCoordinatorRecord>? CoordinatorBanned;
-
 	public void Ban(Uri coordinatorUri)
 	{
 		lock (_lock)
@@ -29,8 +27,6 @@ public class CoordinatorPrison : IDisposable
 			var record = new BannedCoordinatorRecord(coordinatorUri, DateTimeOffset.UtcNow);
 			_bannedCoordinators.Add(coordinatorUri, record);
 			ToFileNoLock();
-
-			CoordinatorBanned?.Invoke(this, record);
 		}
 	}
 

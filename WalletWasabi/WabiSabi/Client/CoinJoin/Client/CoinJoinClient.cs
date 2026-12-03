@@ -945,14 +945,22 @@ public class CoinJoinClient
 		}
 
 		var allMyInputsArePresent = alicesInTransaction.Length == registeredAliceClients.Length;
-		var shouldSign = allMyInputsArePresent && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs && !isCoordinatorTakingExtraFees;
+		var isCoordinatorMisbehaving = !allMyInputsArePresent || !allMyOutputsArePresent || isCoordinatorTakingExtraFees;
+		var shouldSign = !isCoordinatorMisbehaving && !isItForbiddenSoloCoinjoining && !hasTooFewInputs;
 
 		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
 
 		if (!shouldSign)
 		{
-			Logger.LogWarning(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
-			CoinJoinClientProgress.SafeInvoke(this, new CoordinatorBanned(_coinJoinConfiguration.CoordinatorUri));
+			if (isCoordinatorMisbehaving)
+			{
+				Logger.LogWarning(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
+				CoinJoinClientProgress.SafeInvoke(this, new CoordinatorBanned(_coinJoinConfiguration.CoordinatorUri));
+			}
+			else
+			{
+				Logger.LogInfo(FormatLog("Refusing to sign due to coinjoin configuration constraints.", roundState));
+			}
 			return (unsignedTx, []);
 		}
 
