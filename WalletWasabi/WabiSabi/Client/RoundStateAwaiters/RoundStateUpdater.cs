@@ -1,7 +1,5 @@
 using WalletWasabi.Services;
 using WalletWasabi.WabiSabi.Coordinator.PostRequests;
-using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Models;
 
 namespace WalletWasabi.WabiSabi.Client.RoundStateAwaiters;
 
@@ -100,7 +98,7 @@ public static class RoundStateUpdater
 		var updatedRoundStates = roundStates
 			.Where(rs => state.Rounds.ContainsKey(rs.Id))
 			.Select(rs => (NewRoundState: rs, CurrentRoundState: state.Rounds[rs.Id]))
-			.Select(x => x.NewRoundState with { CoinjoinState = x.NewRoundState.CoinjoinState.AddPreviousStates(x.CurrentRoundState.CoinjoinState, x.NewRoundState.Id) })
+			.Select(x => x.NewRoundState with { CoinjoinState = MergeCoinjoinStates(x.CurrentRoundState, x.NewRoundState) })
 			.ToList();
 
 		var newRoundStates = roundStates
@@ -124,5 +122,19 @@ public static class RoundStateUpdater
 
 		var completedAwaiters = state.Awaiters.Where(awaiter => awaiter.IsCompleted(finalRoundStates)).ToArray();
 		return (Rounds: finalRoundStates, Awaiters: state.Awaiters.RemoveRange(completedAwaiters));
+	}
+
+	private static MultipartyTransactionState MergeCoinjoinStates(RoundState currentRoundState, RoundState newRoundState)
+	{
+		// The input set is final once the output registration phase begins, so after that point
+		// a diff containing an input event can only come from a cheating coordinator.
+		if (currentRoundState.Phase >= Phase.OutputRegistration &&
+		    newRoundState.CoinjoinState.Events.OfType<InputAdded>().Any())
+		{
+			throw new InvalidOperationException(
+				"The coordinator is cheating by adding inputs after the connection confirmation phase ended.");
+		}
+
+		return newRoundState.CoinjoinState.AddPreviousStates(currentRoundState.CoinjoinState, newRoundState.Id);
 	}
 }
