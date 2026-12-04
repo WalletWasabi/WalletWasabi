@@ -116,12 +116,6 @@ public class Startup(IConfiguration configuration)
 		});
 		services.AddBackgroundService<Arena>();
 
-		if (config.AnnouncerConfig.IsEnabled)
-		{
-			services.AddSingleton<AnnouncerConfig>(_ => config.AnnouncerConfig);
-			services.AddBackgroundService<CoordinatorAnnouncer>();
-		}
-
 		services.AddSingleton<IHttpClientFactory>(s =>
 			config.PublishAsOnionService
 				? new OnionHttpClientFactory(torSetting.SocksEndpoint.ToUri("socks5"))
@@ -151,6 +145,12 @@ public class Startup(IConfiguration configuration)
 		if (config.PublishAsOnionService)
 		{
 			services.AddBackgroundService<TorManagerService>();
+		}
+
+		// Registered after TorManagerService so that Tor runs before the first announcement.
+		if (config.AnnouncerConfig.IsEnabled)
+		{
+			services.AddBackgroundService(_ => new CoordinatorAnnouncer(config.AnnouncerConfig, network, config.PublishAsOnionService ? torSetting.SocksEndpoint : null));
 		}
 	}
 
