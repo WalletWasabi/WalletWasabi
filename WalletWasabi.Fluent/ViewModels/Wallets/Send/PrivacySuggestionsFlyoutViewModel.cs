@@ -34,11 +34,11 @@ public partial class PrivacySuggestionsFlyoutViewModel : ViewModelBase
 	public ObservableCollection<PrivacySuggestion> Suggestions { get; } = new();
 	public IObservable<IEnumerable<PrivacyWarning>> PreviewWarnings => _previewWarnings;
 
-	public async Task UpdatePreviewWarningsAsync(TransactionInfo info, BuildTransactionResult transaction, CancellationToken cancellationToken)
+	public async Task UpdatePreviewWarningsAsync(TransactionInfo info, UnsignedTransactionResult unsignedTransaction, CancellationToken cancellationToken)
 	{
 		var previewWarningList = new List<PrivacyWarning>();
 
-		await foreach (var item in _privacySuggestionsModel.BuildPrivacySuggestionsAsync(info, transaction, includeSuggestions: false, cancellationToken))
+		await foreach (var item in _privacySuggestionsModel.BuildPrivacySuggestionsAsync(info, unsignedTransaction, includeSuggestions: false, cancellationToken))
 		{
 			if (item is PrivacyWarning warning)
 			{
@@ -55,7 +55,7 @@ public partial class PrivacySuggestionsFlyoutViewModel : ViewModelBase
 	}
 
 	/// <remarks>Method supports being called multiple times. In that case the last call cancels the previous one.</remarks>
-	public async Task BuildPrivacySuggestionsAsync(TransactionInfo info, BuildTransactionResult transaction, CancellationToken cancellationToken)
+	public async Task BuildPrivacySuggestionsAsync(TransactionInfo info, UnsignedTransactionResult unsignedTransaction, CancellationToken cancellationToken)
 	{
 		NoPrivacy = false;
 		BadPrivacy = false;
@@ -67,7 +67,7 @@ public partial class PrivacySuggestionsFlyoutViewModel : ViewModelBase
 
 		IsBusy = true;
 
-		await foreach (var item in _privacySuggestionsModel.BuildPrivacySuggestionsAsync(info, transaction, includeSuggestions: true, cancellationToken))
+		await foreach (var item in _privacySuggestionsModel.BuildPrivacySuggestionsAsync(info, unsignedTransaction, includeSuggestions: true, cancellationToken))
 		{
 			if (item is PrivacyWarning warning)
 			{
