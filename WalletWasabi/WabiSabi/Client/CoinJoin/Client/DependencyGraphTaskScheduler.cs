@@ -17,7 +17,7 @@ public class DependencyGraphTaskScheduler
 	private readonly DependencyGraph _graph;
 	private Dictionary<CredentialDependency, TaskCompletionSource<Credential>> DependencyTasks { get; }
 
-	private async Task CompleteConnectionConfirmationAsync(IEnumerable<AliceClient> aliceClients, BobClient bobClient, CancellationToken cancellationToken)
+	private async Task CompleteConnectionConfirmationAsync(IEnumerable<AliceClient> aliceClients, Func<BobClient> bobClientFactory, CancellationToken cancellationToken)
 	{
 		var aliceNodePairs = PairAliceClientAndRequestNodes(aliceClients, _graph);
 
@@ -47,7 +47,7 @@ public class DependencyGraphTaskScheduler
 			// then do an equivalent reissuance request for every connection
 			// confirmation.
 			var task = smartRequestNode
-				.StartReissuanceAsync(bobClient, amountsToRequest, vsizesToRequest, linkedCts.Token)
+				.StartReissuanceAsync(bobClientFactory(), amountsToRequest, vsizesToRequest, linkedCts.Token)
 				.ContinueWith(
 				(t) =>
 				{
@@ -87,7 +87,7 @@ public class DependencyGraphTaskScheduler
 			// connection confirmation loop even though they are already known
 			// after the final successful input registration, which may be well
 			// before the connection confirmation phase actually starts.
-			CompleteConnectionConfirmationAsync(aliceClients, bobClientFactory(), cancellationToken)
+			CompleteConnectionConfirmationAsync(aliceClients, bobClientFactory, cancellationToken)
 		};
 
 		using CancellationTokenSource ctsOnError = new();
