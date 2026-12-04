@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Hosting;
 using System.Collections.Concurrent;
+using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Exceptions;
+using WalletWasabi.Models;
 using WalletWasabi.Services;
 using WalletWasabi.WabiSabi.Client.Banning;
 using WalletWasabi.WabiSabi.Client.Batching;
@@ -504,7 +506,7 @@ public class CoinJoinManager : BackgroundService
 			var result = await finishedCoinJoin.CoinJoinTask.ConfigureAwait(false);
 			if (result is SuccessfulCoinJoinResult successfulCoinjoin)
 			{
-				var coinjoinTxId = successfulCoinjoin.UnsignedCoinJoin.GetHash();
+				var coinjoinTxId = successfulCoinjoin.CoinJoin.GetHash();
 				var paymentsTotal = Money.Satoshis(batchedPayments.GetPayments()
 					.Where(p => p.State switch
 					{
@@ -517,6 +519,13 @@ public class CoinJoinManager : BackgroundService
 				batchedPayments.MovePaymentsToFinished(coinjoinTxId);
 				MarkDestinationsUsed(destinationProvider, successfulCoinjoin.OutputScripts);
 				wallet.AddCoinjoinCosts(coinjoinTxId, successfulCoinjoin.Costs with { PaymentsTotal = paymentsTotal });
+
+				// Peers do not send us transactions, so the wallets learn about the coinjoin here.
+				var coinjoin = new SmartTransaction(successfulCoinjoin.CoinJoin, Height.Mempool);
+				foreach (var affectedWallet in new[] { wallet, finishedCoinJoin.OutputWallet }.Distinct())
+				{
+					affectedWallet.TransactionProcessor.Process(coinjoin);
+				}
 				Logger.LogInfo(FormatLog($"{nameof(CoinJoinClient)} finished. Coinjoin transaction was broadcast.", wallet));
 			}
 			else

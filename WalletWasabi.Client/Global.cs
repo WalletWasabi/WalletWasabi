@@ -279,10 +279,7 @@ public class Global
 
 		manager.AddBehavior(new BlockHeadersChainBehavior(_blockHeaders, FilterHeaders, EventBus));
 
-		if (!Config.BlockOnlyMode)
-		{
-			manager.AddBehavior(new P2pBehavior(_mempoolService));
-		}
+		manager.AddBehavior(new P2pBehavior(_mempoolService));
 
 		manager.DisposeUsing(_disposables);
 		return manager;

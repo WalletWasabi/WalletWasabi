@@ -99,6 +99,20 @@ public record SigningState : MultipartyTransactionState
 		return tx;
 	}
 
+	/// <summary>Adds the published witnesses to the transaction we signed. The coordinator cannot change the txid this way.</summary>
+	public Transaction AddWitnesses(Transaction unsignedCoinJoin)
+	{
+		foreach (var input in unsignedCoinJoin.Inputs.AsIndexedInputs())
+		{
+			if (Witnesses.TryGetValue((int)input.Index, out var witness))
+			{
+				input.WitScript = witness;
+			}
+		}
+
+		return unsignedCoinJoin;
+	}
+
 	public PSBT CreateUnsignedPsbt()
 	{
 		var tx = CreateUnsignedTransaction();

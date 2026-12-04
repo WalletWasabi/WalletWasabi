@@ -169,10 +169,12 @@ public class WabiSabiHttpApiIntegrationTests : IClassFixture<WabiSabiApiApplicat
 
 		// Run the coinjoin client task.
 		var coinjoinResult = await coinJoinClient.StartCoinJoinAsync(() => coins, cts.Token);
-		Assert.True(coinjoinResult is SuccessfulCoinJoinResult);
+		var success = Assert.IsType<SuccessfulCoinJoinResult>(coinjoinResult);
 
 		var broadcastedTx = await transactionCompleted.Task; // wait for the transaction to be broadcasted.
-		Assert.NotNull(broadcastedTx);
+
+		// The wallet processes this transaction itself, so it must be the signed one.
+		Assert.Equal(broadcastedTx.ToHex(), success.CoinJoin.ToHex());
 	}
 
 	/// <summary>
