@@ -104,12 +104,18 @@ public static class RoundStateUpdater
 			.ToList();
 
 		var newRoundStates = roundStates
-			.Where(rs => !state.Rounds.ContainsKey(rs.Id));
+			.Where(rs => !state.Rounds.ContainsKey(rs.Id))
+			.ToList();
 
 		if (newRoundStates.Any(r => !r.IsRoundIdMatching()))
 		{
 			throw new InvalidOperationException(
 				"Coordinator is cheating by creating rounds that do not match the parameters.");
+		}
+
+		foreach (var newRoundState in newRoundStates)
+		{
+			newRoundState.CoinjoinState.ValidateEvents(newRoundState.Id);
 		}
 
 		// Don't use ToImmutable dictionary, because that ruins the original order and makes the server unable to suggest a round preference.

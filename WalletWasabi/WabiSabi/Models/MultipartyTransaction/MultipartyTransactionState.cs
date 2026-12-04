@@ -46,23 +46,57 @@ public abstract record MultipartyTransactionState
 
 	public MultipartyTransactionState AddPreviousStates(MultipartyTransactionState origin, uint256 roundId)
 	{
-		VerifyOwnershipProofs(origin, Events, roundId);
-		return this with
+		if (origin is not ConstructionState originState)
 		{
-			Events = origin.Events.AddRange(Events)
-		};
+			return Events.IsEmpty
+				? this with { Events = origin.Events }
+				: throw new InvalidOperationException(
+					"The coordinator is cheating by adding inputs or outputs to an already finalized coinjoin transaction.");
+		}
+
+		var replayedState = ReplayEvents(originState, Events, roundId);
+		return this with { Events = replayedState.Events };
 	}
 
-	private void VerifyOwnershipProofs(MultipartyTransactionState state, ImmutableList<IEvent> events, uint256 roundId)
+	public void ValidateEvents(uint256 roundId)
 	{
-		var coinJoinInputCommitData = new CoinJoinInputCommitmentData(state.Parameters.CoordinationIdentifier, roundId);
-		var anyInvalidInput =
-			events.OfType<InputAdded>().Any(x => !OwnershipProof.VerifyCoinJoinInputProof(x.OwnershipProof, x.Coin.ScriptPubKey, coinJoinInputCommitData));
-
-		if (anyInvalidInput)
+		if (Events.FirstOrDefault() is not RoundCreated roundCreated)
 		{
 			throw new InvalidOperationException(
-				"The coordinator is cheating by adding inputs to rounds that were created to be registered in different rounds.");
+				"The coordinator is cheating by reporting a round that does not begin with a round creation event.");
 		}
+
+		ReplayEvents(new ConstructionState(roundCreated.RoundParameters), Events.Skip(1).ToImmutableList(), roundId);
+	}
+
+	// Replays the events on top of the given state using the same rules the coordinator enforces
+	// (AddInput/AddOutput), so a cheating coordinator is detected on the client side.
+	private ConstructionState ReplayEvents(ConstructionState state, ImmutableList<IEvent> events, uint256 roundId)
+	{
+		var commitmentData = new CoinJoinInputCommitmentData(state.Parameters.CoordinationIdentifier, roundId);
+		try
+		{
+			for (var i = 0; i < events.Count; i++)
+			{
+				// The coordinator adds its own fee output skipping the minimum output amount check and
+				// it is always the last event added before the transaction is finalized.
+				var canBeCoordinatorFeeOutput = this is SigningState && i == events.Count - 1;
+				state = events[i] switch
+				{
+					InputAdded(var coin, var ownershipProof) => state.AddInput(coin, ownershipProof, commitmentData),
+					OutputAdded(var output) when canBeCoordinatorFeeOutput => state.AddOutputNoMinAmountCheck(output),
+					OutputAdded(var output) => state.AddOutput(output),
+					var unexpectedEvent => throw new InvalidOperationException(
+						$"The coordinator is cheating by reporting an unexpected '{unexpectedEvent.GetType().Name}' event.")
+				};
+			}
+		}
+		catch (WabiSabiProtocolException e)
+		{
+			throw new InvalidOperationException(
+				$"The coordinator is cheating by breaking the round's rules ({e.ErrorCode}).", e);
+		}
+
+		return state;
 	}
 }
