@@ -370,9 +370,9 @@ public class CoinJoinClient
 
 			CoinsInCriticalPhase = registeredAliceClients.Select(alice => alice.SmartCoin).ToImmutableList();
 
-			var outputTxOuts = await ProceedWithOutputRegistrationPhaseAsync(roundId, registeredAliceClients, roundRestrictions, cancellationToken).ConfigureAwait(false);
+			var (outputTxOuts, verifiedInputs) = await ProceedWithOutputRegistrationPhaseAsync(roundId, registeredAliceClients, roundRestrictions, cancellationToken).ConfigureAwait(false);
 
-			var (unsignedCoinJoin, aliceClientsThatSigned) = await ProceedWithSigningStateAsync(roundId, registeredAliceClients, outputTxOuts, cancellationToken).ConfigureAwait(false);
+			var (unsignedCoinJoin, aliceClientsThatSigned) = await ProceedWithSigningStateAsync(roundId, registeredAliceClients, outputTxOuts, verifiedInputs, cancellationToken).ConfigureAwait(false);
 
 			LogCoinJoinSummary(registeredAliceClients, outputTxOuts, roundState);
 
@@ -762,7 +762,7 @@ public class CoinJoinClient
 		Logger.LogDebug(FormatLog(string.Join(Environment.NewLine, summary), roundState));
 	}
 
-	private async Task<TxOut[]> ProceedWithOutputRegistrationPhaseAsync(
+	private async Task<(TxOut[] OutputTxOuts, ImmutableArray<Coin> VerifiedInputs)> ProceedWithOutputRegistrationPhaseAsync(
 		uint256 roundId,
 		ImmutableArray<AliceClient> registeredAliceClients,
 		IRoundRestrictions roundRestrictions,
@@ -823,6 +823,10 @@ public class CoinJoinClient
 		// Verify other participants' inputs to detect a malicious coordinator.
 		await _verifyInputsExistence(theirCoins.ToArray(), cancellationToken).ConfigureAwait(false);
 
+		// The input set is final from this point on. It is returned so the signing phase can assert
+		// that the coordinator did not sneak inputs in after these verifications were performed.
+		var verifiedInputs = constructionState.Inputs.ToImmutableArray();
+
 		var arePaymentsAllowed = registeredAliceClients.All(x => x.SmartCoin.IsPrivate(_minAnonScoreForPayments));
 
 		var outputTxOuts = _outputProvider.GetOutputs(roundId, roundParameters, registeredCoins.Select(x => x.Outpoint).ToImmutableArray(), registeredCoinEffectiveValues, theirCoinEffectiveValues, (int)availableVsizes.Sum(), arePaymentsAllowed).ToArray();
@@ -857,7 +861,7 @@ public class CoinJoinClient
 		Logger.LogDebug(FormatLog($"ReadyToSign phase started - it will end in: {readyToSignEndTime - DateTimeOffset.UtcNow:hh\\:mm\\:ss}.", roundState));
 		await ReadyToSignAsync(registeredAliceClients, readyToSignEndTime, combinedToken).ConfigureAwait(false);
 		Logger.LogDebug(FormatLog($"Alices({registeredAliceClients.Length}) are ready to sign.", roundState));
-		return outputTxOuts;
+		return (outputTxOuts, verifiedInputs);
 
 		void OnOutputRegistrationSuccess(Unit _) =>
 			Logger.LogInfo(FormatLog($"Outputs({outputTxOuts.Length}) were registered.", roundState));
@@ -885,6 +889,7 @@ public class CoinJoinClient
 		uint256 roundId,
 		ImmutableArray<AliceClient> registeredAliceClients,
 		IEnumerable<TxOut> outputTxOuts,
+		ImmutableArray<Coin> verifiedInputs,
 		CancellationToken cancellationToken)
 	{
 		// Signing.
@@ -900,6 +905,20 @@ public class CoinJoinClient
 		Logger.LogDebug(FormatLog($"Transaction signing phase started - it will end in: {signingStateEndTime - DateTimeOffset.UtcNow:hh\\:mm\\:ss}.", roundState));
 
 		var signingState = roundState.Assert<SigningState>();
+
+		// The input set was verified when the output registration phase started. Inputs cannot be added or removed
+		// after that point.
+		static (OutPoint Outpoint, Script ScriptPubKey, Money Value) InputIdentity(Coin coin) =>
+			(coin.Outpoint, coin.TxOut.ScriptPubKey, coin.TxOut.Value);
+
+		var signingInputs = signingState.Inputs.Select(InputIdentity).ToList();
+		if (signingInputs.Count != verifiedInputs.Length ||
+		    !signingInputs.ToHashSet().SetEquals(verifiedInputs.Select(InputIdentity)))
+		{
+			throw new CoinJoinClientException(
+				CoinjoinError.CoordinatorLiedAboutInputs,
+				"The input set of the transaction to sign is not the one verified during the output registration phase. The coordinator is probably malicious.");
+		}
 
 		// Only consider our registered inputs that appear in the proposed transaction. This ensures that if we deliberately
 		// withhold a valid signature for one of them, the coordinator cannot construct a valid transaction to broadcast.
