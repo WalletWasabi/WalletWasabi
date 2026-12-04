@@ -56,7 +56,8 @@ public class RpcBroadcaster(IRPCClient rpcClient) : IBroadcaster
 		}
 		catch (RPCException ex)
 		{
-			return BroadcastingResult.Fail(new BroadcastError.RpcError(ex.RPCCodeMessage));
+			// RPCCodeMessage only describes the error code; the node's reason is in Message.
+			return BroadcastingResult.Fail(new BroadcastError.RpcError($"{ex.RPCCodeMessage} ({ex.Message})"));
 		}
 		catch (SocketException se) when (se.SocketErrorCode == SocketError.ConnectionRefused)
 		{
@@ -259,6 +260,7 @@ public class TransactionBroadcaster(IBroadcaster[] broadcasters, MempoolService 
 {
 	public async Task SendTransactionAsync(SmartTransaction tx, CancellationToken cancellationToken = default)
 	{
+		var rpcErrors = new List<string>();
 		foreach (var broadcaster in broadcasters)
 		{
 			BroadcastingResult result = await broadcaster.BroadcastAsync(tx, cancellationToken).ConfigureAwait(false);
@@ -270,9 +272,16 @@ public class TransactionBroadcaster(IBroadcaster[] broadcasters, MempoolService 
 			}
 
 			ReportError(result.Error);
+			if (result.Error is BroadcastError.RpcError rpcError)
+			{
+				rpcErrors.Add(rpcError.RpcErrorMessage);
+			}
 		}
 
-		throw new InvalidOperationException("Error while sending transaction.");
+		// Name the node's reason, so the caller sees why the transaction was rejected.
+		throw new InvalidOperationException(rpcErrors.Count == 0
+			? "Error while sending transaction."
+			: $"Error while sending transaction: {string.Join("; ", rpcErrors)}");
 	}
 
 	private void ReportError(BroadcastError broadcastError)
