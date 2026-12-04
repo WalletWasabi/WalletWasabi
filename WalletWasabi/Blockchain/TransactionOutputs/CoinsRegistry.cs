@@ -154,13 +154,13 @@ public class CoinsRegistry : ICoinsView
 			var removedCoinOutPoint = toRemove.Outpoint;
 			OutpointCoinCache.Remove(removedCoinOutPoint);
 
-			if (CoinsByPubKeys.TryGetValue(coin.HdPubKey, out HashSet<SmartCoin>? coinsOfPubKey))
+			if (CoinsByPubKeys.TryGetValue(toRemove.HdPubKey, out HashSet<SmartCoin>? coinsOfPubKey))
 			{
-				coinsOfPubKey.Remove(coin);
+				coinsOfPubKey.Remove(toRemove);
 
 				if (coinsOfPubKey.Count == 0)
 				{
-					CoinsByPubKeys.Remove(coin.HdPubKey);
+					CoinsByPubKeys.Remove(toRemove.HdPubKey);
 				}
 			}
 		}
