@@ -19,14 +19,24 @@ public class TransactionProcessor(
 	private static object Lock { get; } = new();
 
 	private static readonly TimeSpan AwareExpiration = TimeSpan.FromMinutes(30);
+	private static readonly TimeSpan SpentOutputsExpiration = TimeSpan.FromHours(24);
 
 	public AllTransactionStore TransactionStore { get; } = transactionStore;
 	private readonly MemoryCache<uint256, bool> _aware = new(AwareExpiration);
+	private readonly MemoryCache<uint256, TxOut[]> _knownSpentOutputs = new(SpentOutputsExpiration);
 
 	public KeyManager KeyManager { get; } = keyManager;
 
 	public CoinsRegistry Coins { get; } = new();
 	public Money DustThreshold { get; } = dustThreshold;
+
+	public void RegisterSpentOutputs(uint256 txId, IReadOnlyList<TxOut> spentOutputs)
+	{
+		lock (Lock)
+		{
+			_knownSpentOutputs.TryAdd(txId, [.. spentOutputs], SpentOutputsExpiration);
+		}
+	}
 
 	public IEnumerable<ProcessedResult> Process(IEnumerable<SmartTransaction> txs)
 	{
@@ -94,7 +104,7 @@ public class TransactionProcessor(
 		// Unconfirmed transactions come from untrusted peers, so never let one spend our coins without our signatures.
 		// Context: https://github.com/spesmilo/electrum/security/advisories/GHSA-6jp4-8v48-cc5v
 		var myInputs = Coins.GetMyInputs(tx);
-		if (!tx.Confirmed && !AreSignaturesValid(tx.Transaction, myInputs))
+		if (!tx.Confirmed && !AreSignaturesValid(tx.Transaction, txId, myInputs))
 		{
 			return result;
 		}
@@ -290,20 +300,45 @@ public class TransactionProcessor(
 		}
 	}
 
-	private static bool AreSignaturesValid(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
+	private bool AreSignaturesValid(Transaction tx, uint256 txId, IReadOnlyList<SmartCoin> myInputs)
 	{
+		if (myInputs.Count == 0)
+		{
+			return true;
+		}
+
 		var myCoins = myInputs.DistinctBy(x => x.Outpoint).ToDictionary(x => x.Outpoint, x => x.Coin);
 		var allInputsAreMine = tx.Inputs.All(x => myCoins.ContainsKey(x.PrevOut));
-		var precomputedData = allInputsAreMine
-			? tx.PrecomputeTransactionData(tx.Inputs.Select(x => myCoins[x.PrevOut].TxOut).ToArray())
+		TxOut[]? spentOutputs = allInputsAreMine
+			? tx.Inputs.Select(x => myCoins[x.PrevOut].TxOut).ToArray()
+			: _knownSpentOutputs.TryGet(txId, out var known) && known.Length == tx.Inputs.Count
+				? known
+				: null;
+
+		var precomputedData = spentOutputs is not null
+			? tx.PrecomputeTransactionData(spentOutputs)
 			: tx.PrecomputeTransactionData();
 
-		// Taproot signatures commit to every spent output, so we can only verify them when all the inputs are ours.
-		// We never RBF a transaction with foreign inputs, so skipping those cannot trick us into signing a payment.
+		// Taproot signatures commit to every spent output, so we can only verify them when we know every spent
+		// output (all inputs are ours, or we recorded them when signing a coinjoin). Reject unverified unconfirmed
+		// Taproot spends with foreign inputs so an untrusted peer cannot freeze our Taproot UTXOs, except when
+		// reloading a completed coinjoin whose costs were already persisted.
 		return tx.Inputs.AsIndexedInputs().All(input =>
 			!myCoins.TryGetValue(input.PrevOut, out var coin)
-			|| (!allInputsAreMine && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot))
-			|| input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _));
+			|| (spentOutputs is null && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot)
+				? KeyManager.GetCoinjoinCosts(txId) is not null && HasTaprootKeyPathSignature(input.WitScript)
+				: input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _)));
+	}
+
+	private static bool HasTaprootKeyPathSignature(WitScript witScript)
+	{
+		var count = witScript.PushCount;
+		if (count == 2 && witScript[1].Length > 0 && witScript[1][0] == 0x50)
+		{
+			count = 1;
+		}
+
+		return count == 1 && witScript[0].Length is 64 or 65;
 	}
 
 	private bool CanBeConsideredDustAttack(TxOut output, HdPubKey hdPubKey, bool weAreAmongTheSender) =>
