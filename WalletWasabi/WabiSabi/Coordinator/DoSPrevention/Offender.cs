@@ -5,8 +5,7 @@ public enum RoundDisruptionMethod
 	DidNotConfirm,
 	DidNotSignalReadyToSign,
 	DidNotSign,
-	DoubleSpent,
-	BackendStabilitySafety
+	DoubleSpent
 }
 
 public abstract record Offense();
