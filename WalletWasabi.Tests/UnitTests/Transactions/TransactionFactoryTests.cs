@@ -14,6 +14,7 @@ using WalletWasabi.Models;
 using WalletWasabi.Tests.Helpers;
 using WalletWasabi.Wallets;
 using WalletWasabi.Wallets.SilentPayment;
+using WalletWasabi.WabiSabi.Client;
 using Xunit;
 using System.Collections.Immutable;
 
@@ -88,7 +89,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		var spentCoin = Assert.Single(result.SpentCoins);
 		Assert.Equal(Money.Coins(0.16m), spentCoin.Amount);
 		Assert.Equal(200, spentCoin.AnonymitySet);
@@ -119,7 +119,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		var spentCoin = Assert.Single(result.SpentCoins);
 		Assert.Equal(Money.Coins(0.16m), spentCoin.Amount);
 		Assert.Equal(200, spentCoin.AnonymitySet);
@@ -153,7 +152,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Equal(2, result.SpentCoins.Count());
 		var spentCoin200 = Assert.Single(result.SpentCoins, x => x.AnonymitySet == 200);
 		var spentCoin100 = Assert.Single(result.SpentCoins, x => x.AnonymitySet == 100);
@@ -185,7 +183,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.True(result.SpendsUnconfirmed);
 		Assert.Equal(3, result.SpentCoins.Count());
 		Assert.Equal(Money.Coins(0.14m), result.SpentCoins.Select(x => x.Amount).Sum());
@@ -202,7 +199,7 @@ public class TransactionFactoryTests
 	}
 
 	[Fact]
-	public async Task SelectSameClusterCoinsAsync()
+	public Task SelectSameClusterCoins()
 	{
 		var password = "foo";
 		var keyManager = ServiceFactory.CreateKeyManager(password);
@@ -241,7 +238,7 @@ public class TransactionFactoryTests
 
 		var coinsView = new CoinsView(sCoins.ToArray());
 		using var mockTransactionStore = new AllTransactionStore(".", Network.Main);
-		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore, password);
+		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore);
 
 		// Two 0.9btc coins are enough
 		using Key key1 = new();
@@ -288,6 +285,7 @@ public class TransactionFactoryTests
 		result = transactionFactory.BuildTransaction(txParameters);
 
 		Assert.Equal(9, result.SpentCoins.Count());
+		return Task.CompletedTask;
 	}
 
 	[Fact]
@@ -310,7 +308,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Single(result.SpentCoins);
 		Assert.Equal(Money.Coins(1m), result.SpentCoins.Select(x => x.Amount).Sum());
 
@@ -344,7 +341,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		var spentCoin = Assert.Single(result.SpentCoins);
 		Assert.Equal(Money.Coins(1m), spentCoin.Amount);
 
@@ -403,7 +399,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		var spentCoin = Assert.Single(result.SpentCoins);
 		Assert.Equal(Money.Coins(1m), spentCoin.Amount);
 
@@ -439,7 +434,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Equal(Money.Coins(1.4m), result.SpentCoins.Select(x => x.Amount).Sum());
 
 		var tx = result.Transaction.Transaction;
@@ -473,7 +467,6 @@ public class TransactionFactoryTests
 			.Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Equal(Money.Coins(0.12m), result.SpentCoins.Select(x => x.Amount).Sum());
 		Assert.Equal(2, result.SpentCoins.Count());
 		Assert.Contains(allowedCoins[0], result.SpentCoins);
@@ -509,7 +502,6 @@ public class TransactionFactoryTests
 			.Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Equal(Money.Coins(0.13m), result.SpentCoins.Select(x => x.Amount).Sum());
 		Assert.Equal(3, result.SpentCoins.Count());
 		Assert.Contains(allowedCoins[0], result.SpentCoins);
@@ -584,7 +576,6 @@ public class TransactionFactoryTests
 
 		var result = transactionFactory.BuildTransaction(txParameters);
 
-		Assert.True(result.Signed);
 		Assert.Equal(Money.Coins(0.14m), result.SpentCoins.Select(x => x.Amount).Sum());
 		Assert.Equal(3, result.SpentCoins.Count());
 		var jackCoin = coins.Where(x => x.HdPubKey.Labels == "Jack").ToArray();
@@ -607,7 +598,6 @@ public class TransactionFactoryTests
 		var txParameters = CreateBuilder().SetPayment(payment).SetFeeRate(44.25m).Build();
 		var result = transactionFactory.BuildTransaction(txParameters);
 		Assert.Single(result.OuterWalletOutputs);
-		Assert.False(result.Signed);
 	}
 
 	[Fact]
@@ -782,7 +772,7 @@ public class TransactionFactoryTests
 	{
 		// Fee rate: 5.0 sat/vb.
 		{
-			BuildTransactionResult txResult = ComputeTxResult(5.0m);
+			UnsignedTransactionResult txResult = ComputeTxResult(5.0m);
 			Assert.Equal(2, txResult.Transaction.Transaction.Outputs.Count);
 			AssertOutputValues(mainValue: Money.Satoshis(10000m), changeValue: Money.Satoshis(689m), txResult.Transaction.Transaction.Outputs);
 			Assert.Equal(7.2m, txResult.FeePercentOfSent);
@@ -791,7 +781,7 @@ public class TransactionFactoryTests
 
 		// Fee rate: 6.0 sat/vb.
 		{
-			BuildTransactionResult txResult = ComputeTxResult(6.0m);
+			UnsignedTransactionResult txResult = ComputeTxResult(6.0m);
 			Assert.Equal(2, txResult.Transaction.Transaction.Outputs.Count);
 			AssertOutputValues(mainValue: Money.Satoshis(10000m), changeValue: Money.Satoshis(545m), txResult.Transaction.Transaction.Outputs);
 			Assert.Equal(8.64m, txResult.FeePercentOfSent);
@@ -800,7 +790,7 @@ public class TransactionFactoryTests
 
 		// Fee rate: 7.0 sat/vb.
 		{
-			BuildTransactionResult txResult = ComputeTxResult(7.0m);
+			UnsignedTransactionResult txResult = ComputeTxResult(7.0m);
 			Assert.Equal(2, txResult.Transaction.Transaction.Outputs.Count);
 			AssertOutputValues(mainValue: Money.Satoshis(10000m), changeValue: Money.Satoshis(401m), txResult.Transaction.Transaction.Outputs);
 			Assert.Equal(10.08m, txResult.FeePercentOfSent);
@@ -809,7 +799,7 @@ public class TransactionFactoryTests
 
 		// Fee rate: 7.74 sat/vb.
 		{
-			BuildTransactionResult txResult = ComputeTxResult(7.74m);
+			UnsignedTransactionResult txResult = ComputeTxResult(7.74m);
 			Assert.Equal(2, txResult.Transaction.Transaction.Outputs.Count);
 			AssertOutputValues(mainValue: Money.Satoshis(10000m), changeValue: Money.Satoshis(295m), txResult.Transaction.Transaction.Outputs);
 			Assert.Equal(11.14m, txResult.FeePercentOfSent);
@@ -818,14 +808,14 @@ public class TransactionFactoryTests
 
 		// Fee rate: 7.75 sat/vb. There is only ONE output now!
 		{
-			BuildTransactionResult txResult = ComputeTxResult(7.75m);
+			UnsignedTransactionResult txResult = ComputeTxResult(7.75m);
 			Assert.Single(txResult.Transaction.Transaction.Outputs);
 			Assert.Equal(Money.Satoshis(10000m), txResult.Transaction.Transaction.Outputs[0].Value);
 			Assert.Equal(14.09m, txResult.FeePercentOfSent);
 			Assert.Equal(Money.Satoshis(1409), txResult.Fee);
 		}
 
-		static BuildTransactionResult ComputeTxResult(decimal feeRate)
+		static UnsignedTransactionResult ComputeTxResult(decimal feeRate)
 		{
 			TransactionFactory transactionFactory = ServiceFactory.CreateTransactionFactory(
 				new[]
@@ -857,7 +847,7 @@ public class TransactionFactoryTests
 	}
 
 	[Fact]
-	public async Task CanPayToSilentPaymentAddressesAsync()
+	public void CanPayToSilentPaymentAddresses()
 	{
 		// Create a crediting transaction which received 1 BTC. Then it spends that UTXO to send 0.9 BTC to a
 		// silent payment address (sp1qqdpppm9jc....qulwdyd) to finally send the new UTXO to bc1q03j8...6rrpr.
@@ -879,7 +869,7 @@ public class TransactionFactoryTests
 			new SmartCoin(creditingTx, 0, pubkey)
 		]);
 		using var mockTransactionStore = new AllTransactionStore(".", Network.Main);
-		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore, "password");
+		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore);
 
 		// Create a silent payment address to receive a 0.9 payment
 		using var scanKey = ECPrivKey.Create(Encoders.Hex.DecodeData("7e3a1d4b5f8e2c9a0f6b4d3e9a1f0c8b7e5d2a3c4f6e8b7a9d0c1f2e3a4b5d61"));
@@ -894,8 +884,11 @@ public class TransactionFactoryTests
 		var paymentOutput = Assert.Single(result.OuterWalletOutputs);
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
+		// Sign the PSBT to get the actual public keys for silent payment verification
+		result.Sign(new KeyChain(keyManager, "password"));
+
 		// Computes the private key required to unlock the paymentOutput
-		var spendingTx = result.Transaction.Transaction;
+		var spendingTx = result.Psbt.ExtractTransaction();
 		var prevOuts = spendingTx.Inputs.Select(x => x.PrevOut).ToArray();
 		var pubKeys = spendingTx.Inputs
 			.Select(x => SilentPayment.ExtractPubKey(x.ScriptSig, x.WitScript, GetScriptPubKey(transactionFactory.Coins, x.PrevOut)))
@@ -903,11 +896,13 @@ public class TransactionFactoryTests
 			.ToArray();
 		var sharedSecret = SilentPayment.ComputeSharedSecretReceiver(prevOuts, pubKeys, scanKey);
 		using var pk = new Key(SilentPayment.ComputePrivKey(spendKey, sharedSecret, 0).sec.ToBytes());
-		Assert.Equal($"1 {pk.PubKey.TaprootInternalKey}", paymentOutput.ScriptPubKey.ToString());
+		// Compare against the signed transaction's output (not the placeholder in paymentOutput)
+		var actualOutput = spendingTx.Outputs.First(o => o.Value == paymentAmount);
+		Assert.Equal($"1 {pk.PubKey.TaprootInternalKey}", actualOutput.ScriptPubKey.ToString());
 	}
 
 	[Fact]
-	public async Task CanPayToLabeledSilentPaymentAddressesAsync()
+	public void CanPayToLabeledSilentPaymentAddresses()
 	{
 		// Create a crediting transaction which received 1 BTC. Then it spends that UTXO to send 0.9 BTC to a
 		// silent payment address (sp1qqdpppm9jc....qulwdyd) to finally send the new UTXO to bc1q03j8...6rrpr.
@@ -929,7 +924,7 @@ public class TransactionFactoryTests
 			new SmartCoin(creditingTx, 0, pubkey)
 		]);
 		using var mockTransactionStore = new AllTransactionStore(".", Network.Main);
-		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore, "password");
+		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore);
 
 		// Create a silent payment address to receive a 0.9 payment
 		using var scanKey = ECPrivKey.Create(Encoders.Hex.DecodeData("7e3a1d4b5f8e2c9a0f6b4d3e9a1f0c8b7e5d2a3c4f6e8b7a9d0c1f2e3a4b5d61"));
@@ -946,8 +941,11 @@ public class TransactionFactoryTests
 		var paymentOutput = Assert.Single(result.OuterWalletOutputs);
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
+		// Sign the PSBT to get the actual public keys for silent payment verification
+		result.Sign(new KeyChain(keyManager, "password"));
+
 		// Computes the private key required to unlock the paymentOutput
-		var spendingTx = result.Transaction.Transaction;
+		var spendingTx = result.Psbt.ExtractTransaction();
 		var prevOuts = spendingTx.Inputs.Select(x => x.PrevOut).ToArray();
 		var pubKeys = spendingTx.Inputs
 			.Select(x => SilentPayment.ExtractPubKey(x.ScriptSig, x.WitScript, GetScriptPubKey(transactionFactory.Coins, x.PrevOut)))
@@ -962,7 +960,86 @@ public class TransactionFactoryTests
 
 		var basePrivateKey = SilentPayment.ComputePrivKey(spendKey, sharedSecret, 0);
 		using var pk = new Key((basePrivateKey.sec + label.sec).ToBytes());
-		Assert.Equal($"1 {pk.PubKey.TaprootInternalKey}", paymentOutput.ScriptPubKey.ToString());
+		// Compare against the signed transaction's output (not the placeholder in paymentOutput)
+		var actualOutput = spendingTx.Outputs.First(o => o.Value == paymentAmount);
+		Assert.Equal($"1 {pk.PubKey.TaprootInternalKey}", actualOutput.ScriptPubKey.ToString());
+	}
+
+	[Fact]
+	public void MultipleSilentPaymentOutputsAreNotMerged()
+	{
+		// Verify that:
+		// 1. Paying to two DIFFERENT silent payment addresses creates two separate outputs
+		// 2. Paying twice to the SAME silent payment address also creates two separate outputs
+		//    (with different script pub keys due to k=0 vs k=1 derivation)
+		// 3. Fee percentage is calculated against ALL silent payment outputs, not just the first
+		// This was a bug when using a shared placeholder script - NBitcoin's MergeOutputs would collapse them.
+
+		var mnemonic =
+			new Mnemonic("lizard include drift struggle blind impose meadow before tilt leopard abstract valid");
+		var keyManager = ServiceFactory.CreateKeyManager("password", mnemonic: mnemonic);
+
+		// Generates a pubkey to receive funds (3 BTC)
+		var pubkey = keyManager.GetNextReceiveKey(LabelsArray.Empty);
+		var creditingTx = CreateCreditingTransaction(pubkey.GetAssumedScriptPubKey(), Money.Coins(3));
+
+		// Configure a TransactionFactory to use the only UTXO available
+		var coinsView = new CoinsView([
+			new SmartCoin(creditingTx, 0, pubkey)
+		]);
+		using var mockTransactionStore = new AllTransactionStore(".", Network.Main);
+		var transactionFactory = new TransactionFactory(Network.Main, keyManager, coinsView, mockTransactionStore);
+
+		// Create two different silent payment addresses
+		using var scanKey1 = ECPrivKey.Create(Encoders.Hex.DecodeData("7e3a1d4b5f8e2c9a0f6b4d3e9a1f0c8b7e5d2a3c4f6e8b7a9d0c1f2e3a4b5d61"));
+		using var spendKey1 = ECPrivKey.Create(Encoders.Hex.DecodeData("3f9a7d2c6b8e1a4f5d0c2e7b9f3a6d4c1b0e8f7a9d5c2b4e7f6a3c9b0d1f8e22"));
+		var silentPaymentAddress1 = new SilentPaymentAddress(0, scanKey1.CreatePubKey(), spendKey1.CreatePubKey());
+
+		using var scanKey2 = ECPrivKey.Create(Encoders.Hex.DecodeData("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"));
+		using var spendKey2 = ECPrivKey.Create(Encoders.Hex.DecodeData("2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c"));
+		var silentPaymentAddress2 = new SilentPaymentAddress(0, scanKey2.CreatePubKey(), spendKey2.CreatePubKey());
+
+		// Verify the addresses are different
+		Assert.NotEqual(silentPaymentAddress1, silentPaymentAddress2);
+
+		// Build a transaction with:
+		// - Two outputs to address1 (0.5 BTC and 0.6 BTC) - tests same-address non-merging
+		// - One output to address2 (0.7 BTC) - tests different-address non-merging
+		// Total sent: 1.8 BTC
+		var payment = new PaymentIntent([
+			new DestinationRequest(silentPaymentAddress1, MoneyRequest.Create(Money.Coins(0.5m))),
+			new DestinationRequest(silentPaymentAddress1, MoneyRequest.Create(Money.Coins(0.6m))),
+			new DestinationRequest(silentPaymentAddress2, MoneyRequest.Create(Money.Coins(0.7m)))
+		]);
+		var txParameters = CreateBuilder().SetPayment(payment).SetFeeRate(12m).Build();
+		var result = transactionFactory.BuildTransaction(txParameters);
+
+		// Verify we have THREE separate outer wallet outputs (not merged)
+		Assert.Equal(3, result.OuterWalletOutputs.Count());
+
+		var outputs = result.OuterWalletOutputs.ToArray();
+		var output1a = outputs.First(o => o.Amount == Money.Coins(0.5m));
+		var output1b = outputs.First(o => o.Amount == Money.Coins(0.6m));
+		var output2 = outputs.First(o => o.Amount == Money.Coins(0.7m));
+
+		// Verify ALL outputs have different script pub keys
+		// (even the two outputs to the same address should differ due to k=0 vs k=1)
+		Assert.NotEqual(output1a.ScriptPubKey, output1b.ScriptPubKey);
+		Assert.NotEqual(output1a.ScriptPubKey, output2.ScriptPubKey);
+		Assert.NotEqual(output1b.ScriptPubKey, output2.ScriptPubKey);
+
+		// Verify all are taproot outputs (silent payments produce taproot)
+		Assert.True(output1a.ScriptPubKey.IsScriptType(ScriptType.Taproot));
+		Assert.True(output1b.ScriptPubKey.IsScriptType(ScriptType.Taproot));
+		Assert.True(output2.ScriptPubKey.IsScriptType(ScriptType.Taproot));
+
+		// Verify fee percentage is calculated against ALL outputs (1.8 BTC total), not just the first (0.5 BTC).
+		// Before the fix, fee would be divided by 0.5 BTC only, giving ~3.6x higher percentage.
+		// With a ~2000 sat fee and 1.8 BTC sent, fee percentage should be tiny (< 0.01%).
+		var totalSent = Money.Coins(0.5m + 0.6m + 0.7m);
+		var expectedFeePercent = 100m * result.Fee.ToDecimal(MoneyUnit.BTC) / totalSent.ToDecimal(MoneyUnit.BTC);
+		Assert.Equal(expectedFeePercent, result.FeePercentOfSent, precision: 4);
+		Assert.True(result.FeePercentOfSent < 0.01m, $"Fee percentage {result.FeePercentOfSent}% is too high - suggests not all outputs were counted");
 	}
 
 	[Fact]

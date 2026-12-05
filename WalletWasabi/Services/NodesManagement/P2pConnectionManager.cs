@@ -66,6 +66,13 @@ public class P2pConnectionManager : IDisposable
 	private const int DefaultCrawlerCount = 10;
 	private const int MaxPeersPerNetgroup = 3;
 
+	/// <summary>How many times the same DNS seed is resolved over Tor.</summary>
+	/// <remarks>
+	/// Tor's <c>RESOLVE</c> returns just one address per query.
+	/// <para>The constant must stay low because each resolution requires its own circuit. See Tor setting <c>MaxClientCircuitsPending</c> (default 32).</para>
+	/// </remarks>
+	private const int DnsQueriesPerSeedOverTor = 4;
+
 	private static readonly TimeSpan ReconnectCooldown = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan QuickDisconnectThreshold = TimeSpan.FromSeconds(30);
 	private static readonly TimeSpan MaintainInterval = TimeSpan.FromSeconds(6);
@@ -642,7 +649,7 @@ public class P2pConnectionManager : IDisposable
 	}
 
 	private abstract record CoordinatorMessage;
-	private record HarvestedEndpointsMessage(EndPoint[] Endpoints) : CoordinatorMessage;
+	private record HarvestedEndpointsMessage(string Source, IReadOnlyList<EndPoint> Endpoints) : CoordinatorMessage;
 	private record PeerDiscoveredMessage(PeerInfo PeerInfo) : CoordinatorMessage;
 	private record NodeMisbehaveMessage(EndPoint Endpoint, MisbehaviorType Behavior) : CoordinatorMessage;
 	private record GetPeersMessage(IReplyChannel<PeerInfo[]> ReplyChannel) : CoordinatorMessage;
@@ -656,8 +663,7 @@ public class P2pConnectionManager : IDisposable
 		bool SlowedDown,
 		int LastCrawlerIndex);
 
-	private record CrawlerState(
-		TimeSpan DelayBeforeVisitingNode);
+	private record CrawlerState(TimeSpan DelayBeforeVisitingNode);
 
 	private MessageHandler<CoordinatorMessage, CrawlingCoordinationState> CreateDiscovery(
 		MailboxProcessor<CrawlerMessage>[] crawlers) =>
@@ -670,7 +676,9 @@ public class P2pConnectionManager : IDisposable
 	{
 		switch (msg)
 		{
-			case HarvestedEndpointsMessage(Endpoints: var endpoints):
+			case HarvestedEndpointsMessage(Source: var source, Endpoints: var endpoints):
+				Logger.LogTrace($"Harvested P2P nodes from '{source}' ({endpoints.Count})");
+
 				var n = state.LastCrawlerIndex;
 				foreach (var endPoint in endpoints)
 				{
@@ -797,7 +805,7 @@ public class P2pConnectionManager : IDisposable
 
 		if (_torSocks5 is { } torEndpoint)
 		{
-			connParams.TemplateBehaviors.Add(new SocksSettingsBehavior(torEndpoint, onlyForOnionHosts: false, streamIsolation:false, networkCredential:null));
+			connParams.TemplateBehaviors.Add(new SocksSettingsBehavior(torEndpoint, onlyForOnionHosts: false, streamIsolation: false, networkCredential: null));
 		}
 		else if (endpoint.IsTor())
 		{
@@ -833,12 +841,13 @@ public class P2pConnectionManager : IDisposable
 				discoveredAt: now,
 				lastSeen: now);
 
-			Logger.LogDebug($"Connected to endpoint '{endpoint}'");
+			Logger.LogTrace($"Connected to endpoint '{endpoint}'");
 			_discoveryCoordinator?.Post(new PeerDiscoveredMessage(peer));
 		}
 		catch (Exception e)
 		{
-			Logger.LogTrace($"Failed to connect to endpoint '{endpoint}' (requested cancellation: {cancellationToken.IsCancellationRequested})", e);
+			var ctx = e is OperationCanceledException ? null : e;
+			Logger.LogTrace($"Failed to connect to endpoint '{endpoint}' (requested cancellation: {cancellationToken.IsCancellationRequested})", ctx);
 
 			_discoveryCoordinator?.Post(new NodeMisbehaveMessage(endpoint, MisbehaviorType.FailedToConnect));
 			node?.DisconnectAsync();
@@ -849,7 +858,7 @@ public class P2pConnectionManager : IDisposable
 
 	private async Task HarvestAddressesAsync(Node node, CancellationToken cancellationToken)
 	{
-		var tcs = new TaskCompletionSource<EndPoint[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tcs = new TaskCompletionSource<IReadOnlyList<EndPoint>>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		timeoutCts.CancelAfter(CrawlerHarvestTimeout);
@@ -861,7 +870,7 @@ public class P2pConnectionManager : IDisposable
 		{
 			await node.SendMessageAsync(new GetAddrPayload()).ConfigureAwait(false);
 			var harvestedEndpoints = await tcs.Task.ConfigureAwait(false);
-			_discoveryCoordinator?.Post(new HarvestedEndpointsMessage(harvestedEndpoints));
+			_discoveryCoordinator?.Post(new HarvestedEndpointsMessage(node.Peer.Endpoint.ToEndpointString(), harvestedEndpoints));
 		}
 		catch (OperationCanceledException) when (token.IsCancellationRequested)
 		{
@@ -883,13 +892,13 @@ public class P2pConnectionManager : IDisposable
 			var harvested = new List<EndPoint>();
 			foreach (var a in addr.Addresses.OrderByDescending(x => x.Services.HasFlag(NodeServices.NODE_COMPACT_FILTERS)))
 			{
-				if (a.Endpoint is { } ep)
+				if (a.Endpoint is { } ep && ep.IsRoutable(allowLocal: false))
 				{
 					harvested.Add(ep);
 				}
 			}
 
-			tcs.TrySetResult(harvested.ToArray());
+			tcs.TrySetResult(harvested);
 		}
 	}
 
@@ -912,11 +921,12 @@ public class P2pConnectionManager : IDisposable
 		var dnsHosts = _network.DNSSeeds.Select(x => x.Host);
 		if (_dnsResolver is DnsSocksResolver)
 		{
-			dnsHosts = Enumerable.Repeat(dnsHosts, 16).SelectMany(x => x).Shuffle();
+			dnsHosts = Enumerable.Repeat(dnsHosts, DnsQueriesPerSeedOverTor).SelectMany(x => x).Shuffle();
 		}
-		var tasks = dnsHosts.Select(GetAddressesFromDnsAsync);
 
-		await foreach (var task in Task.WhenEach(tasks).WithCancellation(cancellationToken))
+		var map = dnsHosts.ToDictionary(GetAddressesFromDnsAsync, host => host);
+
+		await foreach (var task in Task.WhenEach(map.Keys).WithCancellation(cancellationToken))
 		{
 			var dnsQueryResult = await task.ConfigureAwait(false);
 
@@ -926,7 +936,11 @@ public class P2pConnectionManager : IDisposable
 					.Select(x => new IPEndPoint(x.MapToIPv6(), _network.DefaultPort))
 					.Cast<EndPoint>()
 					.ToArray();
-				_discoveryCoordinator?.Post(new HarvestedEndpointsMessage(endpoints));
+				_discoveryCoordinator?.Post(new HarvestedEndpointsMessage($"DNS: {map[task]}", endpoints));
+			}
+			else
+			{
+				Logger.LogTrace($"DNS seed '{map[task]}' failed: {dnsQueryResult.Error.Message}");
 			}
 		}
 
@@ -934,7 +948,7 @@ public class P2pConnectionManager : IDisposable
 			.Select(x => x.Endpoint)
 			.ToArray();
 
-		_discoveryCoordinator?.Post(new HarvestedEndpointsMessage(endpointsFromSeedNodes));
+		_discoveryCoordinator?.Post(new HarvestedEndpointsMessage("Seed Nodes", endpointsFromSeedNodes));
 	}
 
 	#endregion

@@ -11,6 +11,8 @@ using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.FeeRateEstimation;
 using WalletWasabi.IntegrationTests.Infrastructure;
 using WalletWasabi.Services;
+using WalletWasabi.Models;
+using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.Wallets;
 using Xunit;
 
@@ -83,10 +85,12 @@ public class WalletSendTests
 			label: new LabelsArray("Test payment"));
 
 		var txResult = wallet.BuildTransaction(
-			RegTestEnvironment.DefaultPassword,
 			paymentIntent,
 			FeeStrategy.CreateFromConfirmationTarget(6),
 			allowUnconfirmed: false);
+
+		// Sign the transaction
+		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
 
 		// Assert transaction was built correctly
 		Assert.NotNull(txResult.Transaction);
@@ -97,9 +101,10 @@ public class WalletSendTests
 		// Advance regtest so every supported selection is final before broadcasting.
 		await env.RpcClient.GenerateAsync(1);
 
-		// Broadcast the transaction
+		// Broadcast the transaction (use signed tx from PSBT)
+		var signedTx = txResult.Psbt.ExtractTransaction();
 		var broadcaster = new TransactionBroadcaster([new RpcBroadcaster(env.RpcClient)], env.MempoolService);
-		await broadcaster.SendTransactionAsync(txResult.Transaction);
+		await broadcaster.SendTransactionAsync(new SmartTransaction(signedTx, Height.Mempool));
 
 		// Verify transaction is in mempool
 		var mempoolTxs = await env.RpcClient.GetRawMempoolAsync();
@@ -139,17 +144,22 @@ public class WalletSendTests
 				AllowUnconfirmed: false,
 				AllowDoubleSpend: false,
 				AllowedInputs: null,
-				TryToSign: true,
 				OverrideFeeOverpaymentProtection: false);
-			var factory = new TransactionFactory(env.Network, keyManager, wallet.Coins, env.TransactionStore, RegTestEnvironment.DefaultPassword);
+			var factory = new TransactionFactory(env.Network, keyManager, wallet.Coins, env.TransactionStore);
 			var selector = new LockTimeSelector(new FixedRandom(randomValue));
 			var result = factory.BuildTransaction(parameters, () => selector.GetLockTimeBasedOnDistribution(wallet.FilterHeaderChain.TipHeight));
+
+			// Sign the PSBT using KeyChain
+			var keyChain = new KeyChain(keyManager, RegTestEnvironment.DefaultPassword);
+			var signedPsbt = keyChain.Sign(result.Psbt);
+			signedPsbt.Finalize();
+			var signedTx = signedPsbt.ExtractTransaction();
 
 			await env.RpcClient.GenerateAsync(1);
 
 			// Use RPC directly so failures include Bitcoin Core's exact rejection reason.
-			await env.RpcClient.SendRawTransactionAsync(result.Transaction.Transaction, TestContext.Current.CancellationToken);
-			Assert.Contains(result.Transaction.GetHash(), await env.RpcClient.GetRawMempoolAsync());
+			await env.RpcClient.SendRawTransactionAsync(signedTx, TestContext.Current.CancellationToken);
+			Assert.Contains(signedTx.GetHash(), await env.RpcClient.GetRawMempoolAsync());
 		}
 		finally
 		{
@@ -202,16 +212,19 @@ public class WalletSendTests
 			label: new LabelsArray("Subtract fee test"));
 
 		var txResult = wallet.BuildTransaction(
-			RegTestEnvironment.DefaultPassword,
 			paymentIntent,
 			FeeStrategy.CreateFromConfirmationTarget(6),
 			allowUnconfirmed: false);
+
+		// Sign the transaction
+		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
 
 		// Assert
 		Assert.NotNull(txResult.Transaction);
 
 		// With subtractFee, the destination receives (sendAmount - fee)
-		var destinationOutput = txResult.Transaction.Transaction.Outputs
+		var signedTx = txResult.Psbt.ExtractTransaction();
+		var destinationOutput = signedTx.Outputs
 			.First(o => o.ScriptPubKey == destinationAddress.ScriptPubKey);
 
 		Assert.Equal(sendAmount - txResult.Fee, destinationOutput.Value);
@@ -267,7 +280,6 @@ public class WalletSendTests
 
 		// This should succeed because we have a confirmed coin
 		var txResult = wallet.BuildTransaction(
-			RegTestEnvironment.DefaultPassword,
 			paymentIntent,
 			FeeStrategy.CreateFromConfirmationTarget(6),
 			allowUnconfirmed: true);
@@ -325,7 +337,6 @@ public class WalletSendTests
 			label: new LabelsArray("Minimal inputs test"));
 
 		var txResult = wallet.BuildTransaction(
-			RegTestEnvironment.DefaultPassword,
 			paymentIntent,
 			FeeStrategy.CreateFromConfirmationTarget(6),
 			allowUnconfirmed: false);

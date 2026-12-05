@@ -33,7 +33,7 @@ public class BlockDownloadTests
 		using var testCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
 
 		var eventBus = new EventBus();
-		using var p2pConnectionManager = new P2pConnectionManager(Network.Main, eventBus, DnsResolver.Instance, connectionTimeout: TimeSpan.FromSeconds(15));
+		using var p2pConnectionManager = new P2pConnectionManager(Network.Main, eventBus, NBitcoin.Protocol.DnsResolver.Instance, connectionTimeout: TimeSpan.FromSeconds(15));
 		p2pConnectionManager.Start(testCts.Token);
 
 		// Ticks are used by the nodes connection manager to re-evaluate connections.
@@ -84,7 +84,7 @@ public class BlockDownloadTests
 		try
 		{
 			var eventBus = new EventBus();
-			using var p2pConnectionManager = new P2pConnectionManager(Network.RegTest, eventBus, DnsResolver.Instance, connectionTimeout: TimeSpan.FromSeconds(15));
+			using var p2pConnectionManager = new P2pConnectionManager(Network.RegTest, eventBus, NBitcoin.Protocol.DnsResolver.Instance, connectionTimeout: TimeSpan.FromSeconds(15));
 			p2pConnectionManager.Start(testCts.Token);
 
 			while (p2pConnectionManager.Nodes.Length < 2)
