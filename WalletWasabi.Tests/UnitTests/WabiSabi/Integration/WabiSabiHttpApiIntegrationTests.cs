@@ -174,7 +174,7 @@ public class WabiSabiHttpApiIntegrationTests : IClassFixture<WabiSabiApiApplicat
 		var broadcastedTx = await transactionCompleted.Task; // wait for the transaction to be broadcasted.
 
 		// The wallet processes this transaction itself, so it must be the signed one.
-		Assert.Equal(broadcastedTx.ToHex(), success.CoinJoin.ToHex());
+		Assert.Equal(broadcastedTx.ToHex(), success.SignedCoinJoin?.ToHex());
 	}
 
 	/// <summary>

@@ -242,6 +242,35 @@ public class MultipartyTransactionTests
 	}
 
 	[Fact]
+	public void TryAddWitnessesOnlyAcceptsWitnessesThatVerify()
+	{
+		using Key key1 = new();
+		using Key key2 = new();
+
+		(var alice1Coin, var alice1OwnershipProof) = WabiSabiFactory.CreateCoinWithOwnershipProof(key1, scriptPubKeyType: ScriptPubKeyType.TaprootBIP86);
+		(var alice2Coin, var alice2OwnershipProof) = WabiSabiFactory.CreateCoinWithOwnershipProof(key2, scriptPubKeyType: ScriptPubKeyType.TaprootBIP86);
+
+		var state = new ConstructionState(DefaultParameters)
+			.AddInput(alice1Coin, alice1OwnershipProof, CommitmentData)
+			.AddInput(alice2Coin, alice2OwnershipProof, CommitmentData)
+			.AddOutput(new TxOut(Money.Coins(1), alice1Coin.ScriptPubKey))
+			.AddOutput(new TxOut(Money.Coins(1), alice2Coin.ScriptPubKey))
+			.Finalize();
+
+		var unsignedTx = state.CreateUnsignedTransaction();
+		var signedTx = unsignedTx.Clone();
+		signedTx.Sign([key1.GetBitcoinSecret(Network.Main), key2.GetBitcoinSecret(Network.Main)], [alice1Coin, alice2Coin]);
+		var witnesses = signedTx.Inputs.Select((x, i) => (i, x.WitScript)).ToImmutableDictionary(x => x.i, x => x.WitScript);
+
+		Assert.Equal(signedTx.ToHex(), (state with { Witnesses = witnesses }).TryAddWitnesses(unsignedTx)?.ToHex());
+		Assert.DoesNotContain(unsignedTx.Inputs, x => x.HasWitScript());
+
+		// The coordinator publishes a witness for the wrong input, or leaves one out.
+		Assert.Null((state with { Witnesses = witnesses.SetItem(0, witnesses[1]) }).TryAddWitnesses(unsignedTx));
+		Assert.Null((state with { Witnesses = witnesses.Remove(1) }).TryAddWitnesses(unsignedTx));
+	}
+
+	[Fact]
 	public void FeeRateValidation()
 	{
 		var feeRate = new FeeRate(new Money(1000L));

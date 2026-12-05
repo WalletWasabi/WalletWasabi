@@ -51,7 +51,7 @@ public static class WabiSabiFactory
 		key ??= defaultKey;
 		var coin = CreateCoin(key, amount, scriptPubKeyType);
 		roundId ??= uint256.One;
-		var ownershipProof = CreateOwnershipProof(key, roundId);
+		var ownershipProof = CreateOwnershipProof(key, roundId, scriptPubKeyType);
 		return new Tuple<Coin, OwnershipProof>(coin, ownershipProof);
 	}
 

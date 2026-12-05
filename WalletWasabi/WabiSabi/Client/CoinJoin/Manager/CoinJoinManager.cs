@@ -35,6 +35,7 @@ public class CoinJoinManager : BackgroundService
 		_coinJoinConfiguration = coinJoinConfiguration;
 		_coinPrison = coinPrison;
 		_inputVerifier = inputVerifier;
+		_eventBus = eventBus;
 		_serverTipHeightChangeSubscription = eventBus.Subscribe<NetworkTipHeightChanged>(h => _serverTipHeight = h.Height);
 		_mailboxProcessor = new MailboxProcessor<CoinJoinCommand>(nameof(CoinJoinManager), HandleCoinJoinCommandsAsync, cancellationToken: _stopCts.Token);
 	}
@@ -49,6 +50,7 @@ public class CoinJoinManager : BackgroundService
 	private readonly CoinPrison _coinPrison;
 	private readonly InputVerifier _inputVerifier;
 	private readonly CoinRefrigerator _coinRefrigerator = new();
+	private readonly EventBus _eventBus;
 	private readonly CoinJoinConfiguration _coinJoinConfiguration;
 	private uint _serverTipHeight;
 	private readonly MailboxProcessor<CoinJoinCommand> _mailboxProcessor;
@@ -506,7 +508,7 @@ public class CoinJoinManager : BackgroundService
 			var result = await finishedCoinJoin.CoinJoinTask.ConfigureAwait(false);
 			if (result is SuccessfulCoinJoinResult successfulCoinjoin)
 			{
-				var coinjoinTxId = successfulCoinjoin.CoinJoin.GetHash();
+				var coinjoinTxId = successfulCoinjoin.UnsignedCoinJoin.GetHash();
 				var paymentsTotal = Money.Satoshis(batchedPayments.GetPayments()
 					.Where(p => p.State switch
 					{
@@ -521,11 +523,15 @@ public class CoinJoinManager : BackgroundService
 				wallet.AddCoinjoinCosts(coinjoinTxId, successfulCoinjoin.Costs with { PaymentsTotal = paymentsTotal });
 
 				// Peers do not send us transactions, so the wallets learn about the coinjoin here.
-				var coinjoin = new SmartTransaction(successfulCoinjoin.CoinJoin, Height.Mempool);
-				foreach (var affectedWallet in new[] { wallet, finishedCoinJoin.OutputWallet }.Distinct())
+				if (successfulCoinjoin.SignedCoinJoin is { } signedCoinJoin)
 				{
-					affectedWallet.TransactionProcessor.Process(coinjoin);
+					_eventBus.Publish(new NewTransactionInMempool(new SmartTransaction(signedCoinJoin, Height.Mempool)));
 				}
+				else
+				{
+					Logger.LogWarning(FormatLog("The coordinator's witnesses do not verify. The coinjoin shows up when it confirms.", wallet));
+				}
+
 				Logger.LogInfo(FormatLog($"{nameof(CoinJoinClient)} finished. Coinjoin transaction was broadcast.", wallet));
 			}
 			else

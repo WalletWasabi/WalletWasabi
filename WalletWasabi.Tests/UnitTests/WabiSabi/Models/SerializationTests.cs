@@ -153,7 +153,7 @@ public class SerializationTests
 		var state = round.Assert<ConstructionState>();
 		(var coin, var ownershipProof) = WabiSabiFactory.CreateCoinWithOwnershipProof(roundId: round.Id);
 		state = state.AddInput(coin, ownershipProof, WabiSabiFactory.CreateCommitmentData(round.Id));
-		round.CoinjoinState = new SigningState(state.Parameters, state.Events);
+		round.CoinjoinState = new SigningState(state.Parameters, state.Events) { Witnesses = ImmutableDictionary<int, WitScript>.Empty.Add(0, new WitScript(Op.GetPushOp(new byte[64]))) };
 		roundState = RoundState.FromRound(round);
 
 		response = new([roundState]);
