@@ -26,10 +26,22 @@ public class CoordinatorOutputTests
 
 		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts, trimCoordinatorOutput: true);
 
-		// Trimming into the next lowest denomination participants have (32_768) would give up 10_622 satoshis to the miners, these give up 268.
-		Assert.Equal([10_000, 10_000, 10_000, 6_561, 6_561], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
+		// What those denominations can't hold stays with the coordinator, only the fees of the two more outputs go to the miners.
+		Assert.Equal([32_768, 10_000, 558], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
 
 		// Trimming only ever increases the mining fee, so the round's fee rate must still be satisfied.
+		withCoordinatorOutputs.Finalize();
+	}
+
+	[Fact]
+	public void DontKeepDustChange()
+	{
+		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(40_300), [Money.Satoshis(20_000)]);
+
+		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts, trimCoordinatorOutput: true);
+
+		// A change of 236 satoshis would be dust, so it goes to the miners.
+		Assert.Equal([20_000, 20_000], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
 		withCoordinatorOutputs.Finalize();
 	}
 
@@ -44,13 +56,14 @@ public class CoordinatorOutputTests
 	}
 
 	[Fact]
-	public void TrimIntoNextLowestDenominationWithOneScript()
+	public void DontTrimWhenParticipantDenominationsCantHoldIt()
 	{
-		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(43_390), EveryDenominationUpTo(43_390));
+		// As many outputs of 5_000 satoshis as the coordinator can add would give up most of it to the miners.
+		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(100_000), [Money.Satoshis(5_000)]);
 
-		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts[..1], trimCoordinatorOutput: true);
+		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts, trimCoordinatorOutput: true);
 
-		Assert.Equal([39_366], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
+		Assert.Equal([100_000], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
 	}
 
 	[Fact]
@@ -71,32 +84,16 @@ public class CoordinatorOutputTests
 	[InlineData(2.7, 123_456)]
 	[InlineData(13.3, 987_654)]
 	[InlineData(1.9, 30_058)] // 20_000 + 10_000 + the fee of the second output, which GetFee rounds down from 58.9 to 58.
+	[InlineData(2.7, 41_000)] // Keeps a change.
 	public void TrimIntoDenominationsKeepsMoreAndPaysTheRoundFeeRate(double miningFeeRate, long coordinatorOutputValue)
 	{
-		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(coordinatorOutputValue), EveryDenominationUpTo(coordinatorOutputValue), miningFeeRate: new FeeRate((decimal)miningFeeRate));
-
-		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts, trimCoordinatorOutput: true);
-		var withCoordinatorOutput = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts[..1], trimCoordinatorOutput: true);
-
-		// With one script the coordinator output is trimmed into the next lowest denomination, as before decomposing.
-		Assert.True(GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts).Sum() > GetCoordinatorOutputValues(withCoordinatorOutput, coordinatorScripts).Sum());
-		withCoordinatorOutputs.Finalize();
-	}
-
-	[Fact]
-	public void TrimIntoNoMoreOutputsThanTheTransactionFits()
-	{
-		// Fill the coinjoin with registered outputs until only two more fit.
-		var participantOutputValues = EveryDenominationUpTo(43_390);
-		var (emptyRound, emptyCoinjoin, emptyCoordinatorScripts) = CreateCoinjoin(Money.Satoshis(43_390), participantOutputValues);
-		var outputVsize = emptyCoordinatorScripts[0].EstimateOutputVsize();
-		var fillerOutputCount = ((emptyRound.Parameters.MaxTransactionSize - emptyCoinjoin.EstimatedVsize) / outputVsize) - 2;
-		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(43_390), [.. participantOutputValues, .. Enumerable.Repeat(DefaultMinRegistrableAmount, fillerOutputCount)]);
+		var participantOutputValues = EveryDenominationUpTo(coordinatorOutputValue);
+		var (round, coinjoin, coordinatorScripts) = CreateCoinjoin(Money.Satoshis(coordinatorOutputValue), participantOutputValues, miningFeeRate: new FeeRate((decimal)miningFeeRate));
 
 		var withCoordinatorOutputs = Arena.AddCoordinationFee(round, coinjoin, coordinatorScripts, trimCoordinatorOutput: true);
 
-		// Without the limit the coordinator would create four outputs: 20_000, 10_000, 8_192 and 5_000.
-		Assert.Equal([32_768, 10_000], GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts));
+		// Before decomposing, the coordinator output was trimmed into the next lowest denomination.
+		Assert.True(GetCoordinatorOutputValues(withCoordinatorOutputs, coordinatorScripts).Sum() > participantOutputValues.Max()!.Satoshi);
 		withCoordinatorOutputs.Finalize();
 	}
 

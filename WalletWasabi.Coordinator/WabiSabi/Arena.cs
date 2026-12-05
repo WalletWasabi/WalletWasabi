@@ -43,7 +43,7 @@ public partial class Arena : PeriodicRunner
 		_feeRateProvider = feeRateProvider;
 	}
 
-	public const int MaxCoordinatorOutputs = 8;
+	public const int MaxCoordinatorOutputs = 5;
 
 	public HashSet<Round> Rounds { get; } = new();
 	private ImmutableList<RoundState> _roundStates = [];
@@ -235,11 +235,17 @@ public partial class Arena : PeriodicRunner
 					Logger.LogInfo(FormatLog($"{coinjoin.Inputs.Count()} inputs were added.", round));
 					Logger.LogInfo(FormatLog($"{coinjoin.Outputs.Count()} outputs were added.", round));
 
-					var coordinatorScripts = GetCoordinatorScriptsPreventReuse(round);
+					var coordinatorScripts = _config.GetNextCleanCoordinatorScripts(MaxCoordinatorOutputs);
 					coinjoin = AddCoordinationFee(round, coinjoin, coordinatorScripts, _config.TrimCoordinatorOutput);
-					round.CoordinatorScripts = coordinatorScripts.Intersect(coinjoin.Outputs.Select(x => x.ScriptPubKey)).ToArray();
 
 					round.CoinjoinState = FinalizeTransaction(coinjoin);
+
+					// The participants get to see these scripts now, so no other round may use them.
+					var coordinatorOutputCount = coinjoin.Outputs.Count(x => coordinatorScripts.Contains(x.ScriptPubKey));
+					if (coordinatorOutputCount > 0)
+					{
+						_config.MakeNextCoordinatorScriptsDirty(coordinatorOutputCount);
+					}
 
 					if (!allReady && phaseExpired)
 					{
@@ -308,8 +314,6 @@ public partial class Arena : PeriodicRunner
 					await _rpc.SendRawTransactionAsync(coinjoin, cancellationToken).ConfigureAwait(false);
 					EndRound(round, EndRoundState.TransactionBroadcasted);
 					Logger.LogInfo(FormatLog($"Successfully broadcast the coinjoin: {coinjoin.GetHash()}.", round));
-
-					SkipDirtyCoordinatorScripts(round.CoordinatorScripts.ToHashSet());
 				}
 				else if (round.TransactionSigningTimeFrame.HasExpired)
 				{
@@ -458,8 +462,7 @@ public partial class Arena : PeriodicRunner
 	public static ConstructionState AddCoordinationFee(Round round, ConstructionState coinjoin, Script[] coordinatorScripts, bool trimCoordinatorOutput)
 	{
 		var coordinatorScriptPubKey = coordinatorScripts[0];
-		var outputVsize = coordinatorScriptPubKey.EstimateOutputVsize();
-		var sizeToPayFor = coinjoin.EstimatedVsize + outputVsize;
+		var sizeToPayFor = coinjoin.EstimatedVsize + coordinatorScriptPubKey.EstimateOutputVsize();
 		var miningFee = round.Parameters.MiningFeeRate.GetFee(sizeToPayFor) + Money.Satoshis(1);
 
 		var availableCoordinationFee = coinjoin.Balance - miningFee;
@@ -467,20 +470,15 @@ public partial class Arena : PeriodicRunner
 		Logger.LogInfo(FormatLog($"Available coordination: {availableCoordinationFee}.", round));
 
 		// The coordinator must pay output creation at round's FeeRate, but then he can wait to spend the output.
-		var outputFee = round.Parameters.MiningFeeRate.GetFee(outputVsize);
+		var outputFee = round.Parameters.MiningFeeRate.GetFee(coordinatorScriptPubKey.EstimateOutputVsize());
 		var dustThreshold = new TxOut(Money.Zero, coordinatorScriptPubKey).GetDustThreshold();
 		var minEconomicalOutput = Money.Max(dustThreshold, outputFee + new FeeRate(1.0m).GetFee(coordinatorScriptPubKey.EstimateInputVsize()));
 
 		if (availableCoordinationFee > minEconomicalOutput)
 		{
-			var maxOutputCount = Math.Min(coordinatorScripts.Length, (round.Parameters.MaxTransactionSize - coinjoin.EstimatedVsize) / outputVsize);
-			Money[] coordinatorOutputValues = trimCoordinatorOutput
-				? TrimToDenominations(
-					round,
-					availableCoordinationFee,
-					coinjoin.Outputs.Select(x => x.Value).Where(x => x > minEconomicalOutput).ToHashSet(),
-					outputFee,
-					maxOutputCount)
+			var participantOutputValues = coinjoin.Outputs.Select(x => x.Value).Where(x => x > minEconomicalOutput).ToHashSet();
+			var coordinatorOutputValues = trimCoordinatorOutput
+				? SplitIntoDenominations(round, availableCoordinationFee, participantOutputValues, outputFee, minEconomicalOutput, coordinatorScripts.Length)
 				: [availableCoordinationFee];
 
 			return coordinatorOutputValues
@@ -493,7 +491,7 @@ public partial class Arena : PeriodicRunner
 		return coinjoin;
 	}
 
-	private static Money[] TrimToDenominations(Round round, Money coordinatorOutputValue, HashSet<Money> participantOutputValues, Money outputFee, int maxOutputCount)
+	private static Money[] SplitIntoDenominations(Round round, Money coordinatorOutputValue, HashSet<Money> participantOutputValues, Money outputFee, Money minEconomicalOutput, int maxOutputCount)
 	{
 		// GetFee rounds down, so every output pays one more satoshi to never leave the coinjoin below the round's fee rate.
 		var outputCost = outputFee.Satoshi + 1;
@@ -506,54 +504,24 @@ public partial class Arena : PeriodicRunner
 			.OrderDescending()
 			.ToArray();
 
-		if (denominations is [])
+		// The denominations leave less than the smallest of them, which the last output keeps as change.
+		var split = denominations is [.., var smallestDenomination] && smallestDenomination < target
+			? Decomposer.Decompose(target, smallestDenomination, maxOutputCount - 1, denominations)
+				.Select(x => x.AsEnumerable().Select(denomination => Money.Satoshis(denomination - outputCost)).ToArray())
+				.MaxBy(x => x.Sum())
+			: null;
+
+		if (split is null)
 		{
 			return [coordinatorOutputValue];
 		}
 
-		// The next lowest denomination alone is a candidate too, because the decomposer only returns combinations
-		// that leave less than the smallest denomination.
-		long[] nextLowestDenomination = [denominations[0]];
-		long[][] candidates = denominations[^1] < target
-			? [nextLowestDenomination, .. Decomposer.Decompose(target, denominations[^1], maxOutputCount, denominations).Select(x => x.AsEnumerable().ToArray())]
-			: [nextLowestDenomination];
+		// Every denomination pays for its own output, and the change keeps the output that was already paid for if it is worth spending.
+		var change = coordinatorOutputValue - split.Sum() - Money.Satoshis(split.Length * outputCost);
+		Money[] coordinatorOutputValues = change > minEconomicalOutput ? [.. split, change] : split;
 
-		// Keep as much of the leftover in those denominations as possible, only what none of them can hold goes to the miners.
-		var trimmed = candidates
-			.MaxBy(x => x.Sum() - (x.Length * outputCost))!
-			.Select(x => Money.Satoshis(x - outputCost))
-			.ToArray();
-
-		Logger.LogInfo(FormatLog($"Coordinator output trimmed from {coordinatorOutputValue} to {string.Join(", ", trimmed)}, {(coordinatorOutputValue - trimmed.Sum()).Satoshi} satoshis were given up to the miners.", round));
-		return trimmed;
-	}
-
-	private Script[] GetCoordinatorScriptsPreventReuse(Round round)
-	{
-		// Prevent coordinator script reuse.
-		var skippedCount = SkipDirtyCoordinatorScripts(Rounds.SelectMany(r => r.CoordinatorScripts).ToHashSet());
-		if (skippedCount > 0)
-		{
-			Logger.LogWarning(FormatLog($"{skippedCount} coordinator script pub keys were already used by another round, making them dirty and taking new ones.", round));
-		}
-
-		return Enumerable.Range(_config.CoordinatorExtPubKeyCurrentDepth, _config.TrimCoordinatorOutput ? MaxCoordinatorOutputs : 1)
-			.Select(_config.DeriveCoordinatorScript)
-			.ToArray();
-	}
-
-	private int SkipDirtyCoordinatorScripts(HashSet<Script> dirtyScripts)
-	{
-		var dirtyCount = Enumerable.Range(_config.CoordinatorExtPubKeyCurrentDepth, dirtyScripts.Count)
-			.TakeWhile(index => dirtyScripts.Contains(_config.DeriveCoordinatorScript(index)))
-			.Count();
-
-		if (dirtyCount > 0)
-		{
-			_config.MakeNextCoordinatorScriptsDirty(dirtyCount);
-		}
-
-		return dirtyCount;
+		Logger.LogInfo(FormatLog($"Coordinator output split from {coordinatorOutputValue} into {string.Join(", ", coordinatorOutputValues)}, {(coordinatorOutputValue - coordinatorOutputValues.Sum()).Satoshi} satoshis went to the miners.", round));
+		return coordinatorOutputValues;
 	}
 
 	private void AbortDisruptedRounds()
