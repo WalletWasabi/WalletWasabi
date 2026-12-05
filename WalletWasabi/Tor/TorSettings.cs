@@ -139,11 +139,9 @@ public record TorSettings
 	private readonly string _geoIpPath;
 	private readonly string _geoIp6Path;
 
-	/// <returns>Full path to Tor binary for selected <paramref name="platform"/>.</returns>
-	public static string GetTorBinaryFilePath(string path)
-	{
-		return Path.Combine(path, BundledAppHelpers.GetFilenameWithExtension(TorBinaryFileName));
-	}
+	/// <returns>Full path to Tor binary.</returns>
+	public static string GetTorBinaryFilePath(string path) =>
+		Path.Combine(path, BundledAppHelpers.GetFilenameWithExtension(TorBinaryFileName));
 
 	/// <seealso href="https://github.com/torproject/tor/blob/7528524aee3ffe3c9b7c69fa18f659e1993f59a3/doc/man/tor.1.txt#L1505-L1509">For <c>KeepAliveIsolateSOCKSAuth</c> explanation.</seealso>
 	/// <seealso href="https://github.com/torproject/tor/blob/22cb4c23d0d23dfda2c91817bac74a01831f94af/doc/man/tor.1.txt#L1298-L1305">
@@ -158,8 +156,16 @@ public record TorSettings
 
 		bool useBridges = Bridges.Length > 0;
 
+		// Intentionally, pass non-existing torrc file paths to prevent Tor from reading a torrc file belonging to a non-bundled Tor installation.
+		// This is to avoid Tor startup issues.
+		string torrcDefaultsFilePath = Path.Combine(DataDir, "torrc-defaults");
+		string torrcFilePath = Path.Combine(DataDir, "torrc");
+
 		// `--SafeLogging 0` is useful for debugging to avoid "[scrubbed]" redactions in Tor log.
 		List<string> arguments = [
+			$"--defaults-torrc \"{torrcDefaultsFilePath}\"",
+			$"-f \"{torrcFilePath}\"",
+			$"--ignore-missing-torrc",
 			$"--LogTimeGranularity 1",
 			$"--TruncateLogFile 1",
 			$"--UseBridges {(useBridges ? "1" : "0")}",

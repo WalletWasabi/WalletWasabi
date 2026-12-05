@@ -17,7 +17,7 @@ public static class CurrencyExtensions
 		NumberDecimalSeparator = "."
 	};
 
-	public static Money CalculateDestinationAmount(this BuildTransactionResult result, Destination destination)
+	public static Money CalculateDestinationAmount(this UnsignedTransactionResult result, Destination destination)
 	{
 		var isNormalPayment = result.OuterWalletOutputs.Any();
 
@@ -94,11 +94,6 @@ public static class CurrencyExtensions
 			>= 1 => n.ToString("N1", FormatInfo),
 			_ => n.ToString("N2", FormatInfo)
 		};
-	}
-
-	public static decimal WithFriendlyDecimals(this double n)
-	{
-		return WithFriendlyDecimals((decimal) n);
 	}
 
 	public static decimal WithFriendlyDecimals(this decimal n)

@@ -16,12 +16,11 @@ public static class FeeHelpers
 		FeeRate startingFeeRate,
 		IEnumerable<SmartCoin> coins,
 		bool subtractFee,
-		[NotNullWhen(true)] out FeeRate? maxFeeRate,
-		bool tryToSign = false)
+		[NotNullWhen(true)] out FeeRate? maxFeeRate)
 	{
 		maxFeeRate = SeekMaxFeeRate(
 			startingFeeRate,
-			feeRate => wallet.BuildTransaction(destination, amount, labels, feeRate, coins, subtractFee, tryToSign));
+			feeRate => wallet.BuildTransaction(destination, amount, labels, feeRate, coins, subtractFee));
 
 		return maxFeeRate is not null;
 	}
@@ -31,18 +30,15 @@ public static class FeeHelpers
 		PaymentIntent payments,
 		FeeRate startingFeeRate,
 		IEnumerable<SmartCoin> coins,
-		[NotNullWhen(true)] out FeeRate? maxFeeRate,
-		bool tryToSign = false)
+		[NotNullWhen(true)] out FeeRate? maxFeeRate)
 	{
 		maxFeeRate = SeekMaxFeeRate(
 			startingFeeRate,
 			feeRate => wallet.BuildTransaction(
-				wallet.Password,
 				payments,
 				FeeStrategy.CreateFromFeeRate(feeRate),
 				allowUnconfirmed: true,
-				allowedInputs: coins.Select(c => c.Outpoint),
-				tryToSign: tryToSign));
+				allowedInputs: coins.Select(c => c.Outpoint)));
 
 		return maxFeeRate is not null;
 	}
