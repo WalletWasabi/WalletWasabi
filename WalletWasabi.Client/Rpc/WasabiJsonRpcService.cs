@@ -187,6 +187,27 @@ public class WasabiJsonRpcService : IJsonRpcService
 		};
 	}
 
+	[JsonRpcMethod("setlabel")]
+	public void SetLabel(BitcoinAddress address, string label)
+	{
+		// An unused address without a label goes back into the getnewaddress pool, so a label is required like there.
+		var labels = new LabelsArray(label);
+		if (labels.IsEmpty)
+		{
+			throw new ArgumentException($"{nameof(label)} must not be empty.");
+		}
+
+		var activeWallet = Guard.NotNull(nameof(ActiveWallet), ActiveWallet);
+		AssertWalletIsLoaded();
+		var km = activeWallet.KeyManager;
+		if (!km.TryGetKeyForScriptPubKey(address.ScriptPubKey, out var hdPubKey))
+		{
+			throw new ArgumentException($"Address {address} does not belong to the wallet.");
+		}
+
+		hdPubKey.SetLabel(labels, km);
+	}
+
 	[JsonRpcMethod("getstatus", initializable: false)]
 	public JsonRpcResult GetStatus()
 	{
@@ -206,7 +227,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 			["filtersCount"] = smartHeaderChain.HashCount,
 			["filtersLeft"] = smartHeaderChain.HashesLeft,
 			["network"] = Global.Network.Name,
-			["exchangeRate"] = Global.Status.UsdExchangeRate,
+			["exchangeRates"] = Global.Status.ExchangeRates.ToDictionary(x => x.Ticker, x => x.Rate),
 			["peers"] = Global.GetNodes().Select(
 				x => new JsonRpcResult
 				{
@@ -223,24 +244,31 @@ public class WasabiJsonRpcService : IJsonRpcService
 	{
 		Guard.NotNull(nameof(payments), payments);
 		Guard.NotNull(nameof(coins), coins);
-		password = Guard.Correct(password);
+		password ??= "";
 
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransaction(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if wallet is not watch-only
+		if (ActiveWallet!.KeyChain is {} signer)
+		{
+			var signedResult = result.Sign(signer);
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	/// <summary>
@@ -252,24 +280,31 @@ public class WasabiJsonRpcService : IJsonRpcService
 	{
 		Guard.NotNull(nameof(payments), payments);
 		Guard.NotNull(nameof(coins), coins);
-		password = Guard.Correct(password);
+		password ??= "";
 
 		var feeStrategy = GetFeeStrategy(feeTarget, feeRate);
 
 		AssertWalletIsLoaded();
+		AssertWalletIsLoggedIn(ActiveWallet!, password);
+
 		var payment = new PaymentIntent(
 			payments.Select(
 				p =>
 				new DestinationRequest(p.Sendto, MoneyRequest.Create(p.Amount, p.SubtractFee), new LabelsArray(p.Label))));
 		var result = ActiveWallet!.BuildTransactionWithoutOverpaymentProtection(
-			password,
 			payment,
 			feeStrategy,
 			allowUnconfirmed: true,
 			allowedInputs: coins);
-		var smartTx = result.Transaction;
 
-		return smartTx.Transaction.ToHex();
+		// Sign the transaction if wallet is not watch-only
+		if (ActiveWallet!.KeyChain is {} signer)
+		{
+			var signedResult = result.Sign(signer);
+			return signedResult.Transaction.Transaction.ToHex();
+		}
+
+		return result.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("payincoinjoin")]
@@ -358,9 +393,9 @@ public class WasabiJsonRpcService : IJsonRpcService
 	}
 
 	[JsonRpcMethod("send")]
-	public async Task<JsonRpcResult> SendTransactionAsync(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, int? feeRate = null, string? password = null)
+	public async Task<JsonRpcResult> SendTransactionAsync(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
 	{
-		password = Guard.Correct(password);
+		password ??= "";
 		var txHex = BuildTransaction(payments, coins, feeTarget, feeRate, password);
 		var smartTx = new SmartTransaction(Transaction.Parse(txHex, Global.Network), Height.Mempool);
 
@@ -398,14 +433,13 @@ public class WasabiJsonRpcService : IJsonRpcService
 		AssertWalletIsLoaded();
 		AssertWalletIsLoggedIn(activeWallet, password);
 		var mempoolStore = Global.TransactionStore.MempoolStore;
-		if (!mempoolStore.TryGetTransaction(txId, out var smartTransactionToSpeedUp))
+		if (!mempoolStore.TryGetTransaction(txId, out var transactionToSpeedUp))
 		{
 			throw new NotSupportedException($"Unknown transaction {txId}");
 		}
 
-		var speedUpResult = await activeWallet.SpeedUpTransactionAsync(smartTransactionToSpeedUp, null, CancellationToken.None).ConfigureAwait(false);
-		var speedUpSmartTransaction = speedUpResult.Transaction;
-		return speedUpSmartTransaction.Transaction.ToHex();
+		var speedUpResult = await activeWallet.SpeedUpTransactionAsync(transactionToSpeedUp, null, CancellationToken.None).ConfigureAwait(false);
+		return speedUpResult.BoostingTransaction.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("broadcast", initializable: false)]
@@ -623,9 +657,9 @@ public class WasabiJsonRpcService : IJsonRpcService
 
 	private void AssertWalletIsLoggedIn(Wallet activeWallet, string password)
 	{
-		if (!activeWallet.IsLoggedIn && !activeWallet.TryLogin(password, out _))
+		if (!activeWallet.IsLoggedIn && !activeWallet.TryLogin(password))
 		{
-			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase to start coinjoining.");
+			throw new Exception($"'{activeWallet.WalletName}' wallet requires the passphrase.");
 		}
 	}
 

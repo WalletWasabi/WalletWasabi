@@ -1,11 +1,5 @@
-using NBitcoin;
-using System.Collections.Generic;
-using System.Linq;
 using WalletWasabi.Blockchain.Analysis.Clustering;
-using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Blockchain.Transactions;
-using WalletWasabi.Wallets;
-using WalletWasabi.WebClients.PayJoin;
 
 namespace WalletWasabi.Blockchain.TransactionBuilding;
 
@@ -16,16 +10,13 @@ public static class TransactionBuilderWalletExtensions
 	/// <exception cref="ArgumentException"></exception>
 	/// <exception cref="ArgumentNullException"></exception>
 	/// <exception cref="ArgumentOutOfRangeException"></exception>
-	public static BuildTransactionResult BuildTransaction(
+	public static UnsignedTransactionResult BuildTransaction(
 		this Wallet wallet,
-		string password,
 		PaymentIntent payments,
 		FeeStrategy feeStrategy,
 		bool allowUnconfirmed = false,
 		IEnumerable<OutPoint>? allowedInputs = null,
-		IPayjoinClient? payjoinClient = null,
 		bool allowDoubleSpend = false,
-		bool tryToSign = true,
 		bool overrideFeeOverpaymentProtection = false)
 	{
 		FeeRate? feeRate;
@@ -46,38 +37,34 @@ public static class TransactionBuilderWalletExtensions
 			AllowUnconfirmed: allowUnconfirmed,
 			AllowDoubleSpend: allowDoubleSpend,
 			AllowedInputs: allowedInputs,
-			TryToSign: tryToSign,
 			OverrideFeeOverpaymentProtection: overrideFeeOverpaymentProtection);
 
-		var factory = new TransactionFactory(wallet.Network, wallet.KeyManager, wallet.Coins, wallet.TransactionStore, password);
+		var factory = new TransactionFactory(wallet.Network, wallet.KeyManager, wallet.Coins, wallet.TransactionStore);
 		return factory.BuildTransaction(
 			parameters,
 			lockTimeSelector: () =>
 			{
 				var currentTipHeight = wallet.FilterHeaderChain.TipHeight;
 				return LockTimeSelector.Instance.GetLockTimeBasedOnDistribution(currentTipHeight);
-			},
-			payjoinClient);
+			});
 	}
 
-	public static BuildTransactionResult BuildChangelessTransaction(
+	public static UnsignedTransactionResult BuildChangelessTransaction(
 		this Wallet wallet,
 		Destination destination,
 		LabelsArray label,
 		FeeRate feeRate,
 		IEnumerable<SmartCoin> allowedInputs,
-		bool allowDoubleSpend = false,
-		bool tryToSign = true)
-		=> wallet.BuildChangelessTransaction(destination, label, feeRate, allowedInputs.Select(coin => coin.Outpoint), allowDoubleSpend, tryToSign);
+		bool allowDoubleSpend = false)
+		=> wallet.BuildChangelessTransaction(destination, label, feeRate, allowedInputs.Select(coin => coin.Outpoint), allowDoubleSpend);
 
-	public static BuildTransactionResult BuildChangelessTransaction(
+	public static UnsignedTransactionResult BuildChangelessTransaction(
 		this Wallet wallet,
 		Destination destination,
 		LabelsArray label,
 		FeeRate feeRate,
 		IEnumerable<OutPoint> allowedInputs,
-		bool allowDoubleSpend = false,
-		bool tryToSign = true)
+		bool allowDoubleSpend = false)
 	{
 		var intent = destination switch
 			{
@@ -93,33 +80,24 @@ public static class TransactionBuilderWalletExtensions
 			};
 
 		var txRes = wallet.BuildTransaction(
-			wallet.Password,
 			intent,
 			FeeStrategy.CreateFromFeeRate(feeRate),
 			allowUnconfirmed: true,
 			allowedInputs: allowedInputs,
-			allowDoubleSpend: allowDoubleSpend,
-			tryToSign: tryToSign);
+			allowDoubleSpend: allowDoubleSpend);
 
 		return txRes;
 	}
 
-	public static BuildTransactionResult BuildTransaction(
+	public static UnsignedTransactionResult BuildTransaction(
 		this Wallet wallet,
 		Destination destination,
 		Money amount,
 		LabelsArray label,
 		FeeRate feeRate,
 		IEnumerable<SmartCoin> coins,
-		bool subtractFee,
-		IPayjoinClient? payJoinClient = null,
-		bool tryToSign = true)
+		bool subtractFee)
 	{
-		if (payJoinClient is { } && subtractFee)
-		{
-			throw new InvalidOperationException("Not possible to subtract the fee.");
-		}
-
 		var intent = new PaymentIntent(
 			destination: destination,
 			amount: amount,
@@ -127,35 +105,27 @@ public static class TransactionBuilderWalletExtensions
 			label: label);
 
 		var txRes = wallet.BuildTransaction(
-			password: wallet.Password,
 			payments: intent,
 			feeStrategy: FeeStrategy.CreateFromFeeRate(feeRate),
 			allowUnconfirmed: true,
-			allowedInputs: coins.Select(coin => coin.Outpoint),
-			payjoinClient: payJoinClient,
-			tryToSign: tryToSign);
+			allowedInputs: coins.Select(coin => coin.Outpoint));
 
 		return txRes;
 	}
 
-	public static BuildTransactionResult BuildTransactionWithoutOverpaymentProtection(
+	public static UnsignedTransactionResult BuildTransactionWithoutOverpaymentProtection(
 		this Wallet wallet,
-		string password,
 		PaymentIntent payments,
 		FeeStrategy feeStrategy,
 		bool allowUnconfirmed = false,
 		IEnumerable<OutPoint>? allowedInputs = null,
-		IPayjoinClient? payjoinClient = null,
 		bool allowDoubleSpend = false)
 		=> BuildTransaction(
 			wallet,
-			password,
 			payments,
 			feeStrategy,
 			allowUnconfirmed,
 			allowedInputs,
-			payjoinClient,
 			allowDoubleSpend,
-			tryToSign: true,
 			overrideFeeOverpaymentProtection: true);
 }

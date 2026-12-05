@@ -10,6 +10,18 @@ namespace WalletWasabi.Tests.UnitTests;
 
 public class RpcTests
 {
+	[Theory]
+	[InlineData("user", "pass", true)]
+	[InlineData("user", "pas", false)]
+	[InlineData("user", "pass2", false)]
+	[InlineData("User", "pass", false)]
+	[InlineData("", "", false)]
+	[InlineData(null, null, false)]
+	public void CredentialsMatch(string? user, string? password, bool expected)
+	{
+		Assert.Equal(expected, JsonRpcServer.CredentialsMatch(user, password, "user", "pass"));
+	}
+
 	public static TheoryData<string, string> RequestResponse
 	{
 		get
@@ -122,5 +134,16 @@ public class RpcTests
 		Assert.Throws<ArgumentException>(() => BuildTransaction(feeRate: 20, feeTarget: 8));
 		Assert.Throws<InvalidOperationException>(() => BuildTransaction(feeRate: 20));
 		Assert.Throws<InvalidOperationException>(() => BuildTransaction(feeTarget: 1008));
+	}
+
+	[Fact]
+	public void SetLabelRequiresALabel()
+	{
+		var service = new WasabiJsonRpcService(null!);
+		var address = BitcoinAddress.Create("bc1q7zqqsmqx5ymhd7qn73lm96w5yqdkrmx7fdevah", Network.Main);
+
+		// Without a label the address would go back into the getnewaddress pool.
+		Assert.Throws<ArgumentException>(() => service.SetLabel(address, ""));
+		Assert.Throws<ArgumentException>(() => service.SetLabel(address, " , "));
 	}
 }

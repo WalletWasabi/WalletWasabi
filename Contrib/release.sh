@@ -58,6 +58,12 @@ else
   ZIP="zip -r"
 fi
 
+if [[ "$RUNNER_OS" == "Windows" ]]; then
+  SOURCE_ROOT=$(cygpath -w "$(pwd -P)")  # PathMap expects native path on Windows (e.g. C:\WalletWasabi, not /c/WalletWasabi)
+else
+  SOURCE_ROOT=$(pwd -P)
+fi
+
 if [ "$1" = "wininstaller" ]; then
   # Supported platforms
   PLATFORMS=("win-x64")
@@ -154,7 +160,7 @@ for PLATFORM in "${PLATFORMS[@]}"; do
             --property:ErrorReport=none \
             --property:DocumentationFile='' \
             --property:Deterministic=true \
-            --property:PathMap="$(pwd -P)=/src" \
+            --property:PathMap="$SOURCE_ROOT=/src" \
             /clp:ErrorsOnly
   done
 
@@ -290,7 +296,7 @@ License: Open Source (MIT)
 Installed-Size: ${DEBIAN_PACKAGE_SIZE}
 Recommends: policykit-1
 Description: open-source, non-custodial, privacy focused Bitcoin wallet
-  Built-in Tor, coinjoin, payjoin and coin control features."
+  Built-in Tor, coinjoin, and coin control features."
 
 echo "${DEBIAN_CONTROL_FILE_CONTENT}" > $DEBIAN/control
 
@@ -326,10 +332,10 @@ cp -a "${BUILD_DIR}/${DEBIAN_FULL_PLATFORM_NAME}" $DEBIAN_BIN/wasabiwallet
 
 # Create wrapper scripts
 echo "#!/usr/bin/env sh
-${INSTALL_DIR}/${EXECUTABLE_NAME} \$@" > ${DEBIAN_BIN}/${EXECUTABLE_NAME}
+\"${INSTALL_DIR}/${EXECUTABLE_NAME}\" \"\$@\"" > ${DEBIAN_BIN}/${EXECUTABLE_NAME}
 
 echo "#!/usr/bin/env sh
-${INSTALL_DIR}/${EXECUTABLE_NAME}d \$@" > ${DEBIAN_BIN}/${EXECUTABLE_NAME}d
+\"${INSTALL_DIR}/${EXECUTABLE_NAME}d\" \"\$@\"" > ${DEBIAN_BIN}/${EXECUTABLE_NAME}d
 
 # Remove execution to everything except for executables and their wrapper scripts
 chmod 0755 ${DEBIAN_BIN}/wasabiwallet
@@ -346,7 +352,7 @@ chmod 0755 "${DEBIAN_BUNDLED_BINARIES}/Tor/tor"
 if [[ "$PACKAGE_COORDINATOR" == "yes" ]]; then
   # Create wrapper scripts
   echo "#!/usr/bin/env sh
-  ${INSTALL_DIR}/${COORDINATOR_EXECUTABLE_NAME} \$@" > ${DEBIAN_BIN}/${COORDINATOR_EXECUTABLE_NAME}
+  \"${INSTALL_DIR}/${COORDINATOR_EXECUTABLE_NAME}\" \"\$@\"" > ${DEBIAN_BIN}/${COORDINATOR_EXECUTABLE_NAME}
 
   # Remove execution to everything except for executables and their wrapper scripts
   chmod 0755 ${DEBIAN_BIN}/wasabiwallet/${COORDINATOR_EXECUTABLE_NAME}
@@ -365,25 +371,43 @@ fi
 #------------------------------------------------------------------------------------#
 if [ "$CREATE_APPIMAGE" = "yes" ]; then
 
-# Download appimagetool if not present
+# appimagetool for x86_64 (used to build both x64 and arm64 AppImages) and the AppImage runtime for each
+# architecture. Both are pinned to a release and hash checked on every run; the "continuous" tags they would
+# otherwise come from are mutable.
+# Hashes: gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | "\(.name) \(.digest)"'
+APPIMAGETOOL_VERSION="1.9.1"
+APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+APPIMAGE_RUNTIME_VERSION="20251108"
+APPIMAGE_RUNTIME_X86_64_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+APPIMAGE_RUNTIME_AARCH64_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
 APPIMAGETOOL_DIR="$BUILD_DIR/appimagetool"
+
+# download_verified <destination> <url> <sha256>
+download_verified() {
+  curl -fL --retry 3 --retry-delay 2 --retry-all-errors -o "$1" "$2"
+  echo "$3  $1" | sha256sum -c -
+}
+
+rm -rf "$BUILD_DIR"/appimagetool*
 mkdir -p "$APPIMAGETOOL_DIR"
+download_verified "$APPIMAGETOOL_DIR/appimagetool-x86_64.AppImage" \
+  "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" \
+  "$APPIMAGETOOL_SHA256"
+download_verified "$APPIMAGETOOL_DIR/runtime-x86_64" \
+  "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-x86_64" \
+  "$APPIMAGE_RUNTIME_X86_64_SHA256"
+download_verified "$APPIMAGETOOL_DIR/runtime-aarch64" \
+  "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-aarch64" \
+  "$APPIMAGE_RUNTIME_AARCH64_SHA256"
+chmod +x "$APPIMAGETOOL_DIR/appimagetool-x86_64.AppImage"
 
-# Download appimagetool for x86_64 (used to build both x64 and arm64 AppImages)
-if [ ! -x "$APPIMAGETOOL_DIR/appimagetool" ]; then
-  echo "Downloading appimagetool..."
-  curl -L -o "$APPIMAGETOOL_DIR/appimagetool-x86_64.AppImage" \
-    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-  chmod +x "$APPIMAGETOOL_DIR/appimagetool-x86_64.AppImage"
-
-  # Extract appimagetool (needed for environments without FUSE like Docker/CI)
-  pushd "$APPIMAGETOOL_DIR" || exit
-  ./appimagetool-x86_64.AppImage --appimage-extract > /dev/null 2>&1
-  mv squashfs-root/AppRun appimagetool
-  mv squashfs-root/usr .
-  rm -rf squashfs-root appimagetool-x86_64.AppImage
-  popd || exit
-fi
+# Extract appimagetool (needed for environments without FUSE like Docker/CI)
+pushd "$APPIMAGETOOL_DIR" || exit
+./appimagetool-x86_64.AppImage --appimage-extract > /dev/null
+mv squashfs-root/AppRun appimagetool
+mv squashfs-root/usr .
+rm -rf squashfs-root appimagetool-x86_64.AppImage
+popd || exit
 
 APPIMAGETOOL="$APPIMAGETOOL_DIR/appimagetool"
 
@@ -475,7 +499,7 @@ fi
 
 # Build the AppImage
 APPIMAGE_FILE_NAME="${PACKAGE_FILE_NAME_PREFIX}${APPIMAGE_ARCH_NAME}.AppImage"
-ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$PACKAGES_DIR/$APPIMAGE_FILE_NAME"
+ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" --runtime-file "$APPIMAGETOOL_DIR/runtime-$APPIMAGE_ARCH" "$APPDIR" "$PACKAGES_DIR/$APPIMAGE_FILE_NAME"
 
 done
 fi
@@ -498,7 +522,7 @@ mkdir -p "$BUILD_INSTALLER_DIR"
     -cg PublishedComponents \
     -pog Binaries \
     -dr INSTALLFOLDER \
-    -srd -scom -gg -sfrag -sreg
+    -srd -scom -ag -sfrag -sreg
 
 # Compile the .wxs file to .wixobj
 "$CANDLE_EXE" \

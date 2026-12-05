@@ -208,11 +208,11 @@ public class CoinJoinManager : BackgroundService
 					throw new CoinJoinClientException(CoinjoinError.AllCoinsPrivate);
 				}
 
-				// If all coin candidates are private it makes no sense to mix.
+				// If all coin candidates are private it makes no sense to mix them.
 				if (coinCandidates.All(x => x.IsPrivate(walletToStart.AnonScoreTarget)))
 				{
 					throw new CoinJoinClientException(
-						CoinjoinError.NoCoinsEligibleToMix,
+						GetUnavailableNonPrivateCoinsError(coinSelectionResult, walletToStart),
 						$"All coin candidates are already private and {nameof(startCommand.StopWhenAllMixed)} was {startCommand.StopWhenAllMixed}");
 				}
 			}
@@ -222,7 +222,12 @@ public class CoinJoinManager : BackgroundService
 			return coinCandidates;
 		}
 
-		var coinJoinTracker = coinJoinTrackerFactory.CreateAndStart(walletToStart, startCommand.OutputWallet, SanityChecksAndGetCoinCandidatesFunc, startCommand.StopWhenAllMixed, startCommand.OverridePlebStop);
+		var coinJoinTracker = coinJoinTrackerFactory.CreateAndStart(
+			wallet: walletToStart,
+			outputWallet: startCommand.OutputWallet,
+			SanityChecksAndGetCoinCandidatesFunc,
+			startCommand.StopWhenAllMixed,
+			startCommand.OverridePlebStop);
 
 		if (!_state.TrackedCoinJoins.TryAdd(walletToStart.WalletId, coinJoinTracker))
 		{
@@ -313,37 +318,35 @@ public class CoinJoinManager : BackgroundService
 			return result;
 		}
 
-		var anyNonPrivateUnconfirmed = result.UnconfirmedCoins.Any(x => !x.IsPrivate(wallet.AnonScoreTarget));
-		var anyNonPrivateImmature = result.ImmatureCoins.Any(x => !x.IsPrivate(wallet.AnonScoreTarget));
-		var anyNonPrivateBanned = result.BannedCoins.Any(x => !x.IsPrivate(wallet.AnonScoreTarget));
-		var anyNonPrivateExcluded = result.ExcludedCoins.Any(x => !x.IsPrivate(wallet.AnonScoreTarget));
+		throw new CoinJoinClientException(GetUnavailableNonPrivateCoinsError(result, wallet), "No candidate coins available for coinjoin.");
+	}
 
-		var errorMessage = $"Coin candidates are empty! {nameof(anyNonPrivateUnconfirmed)}:{anyNonPrivateUnconfirmed} " +
-			$"{nameof(anyNonPrivateImmature)}:{anyNonPrivateImmature} " +
-			$"{nameof(anyNonPrivateBanned)}:{anyNonPrivateBanned} " +
-			$"{nameof(anyNonPrivateExcluded)}:{anyNonPrivateExcluded}";
 
-		if (anyNonPrivateUnconfirmed)
+	private static CoinjoinError GetUnavailableNonPrivateCoinsError(CoinSelectionResult result, Wallet wallet)
+	{
+		bool AnyNonPrivate(SmartCoin[] coins) => coins.Any(x => !x.IsPrivate(wallet.AnonScoreTarget));
+
+		if (AnyNonPrivate(result.UnconfirmedCoins))
 		{
-			throw new CoinJoinClientException(CoinjoinError.NoConfirmedCoinsEligibleToMix, errorMessage);
+			return CoinjoinError.NoConfirmedCoinsEligibleToMix;
 		}
 
-		if (anyNonPrivateImmature)
+		if (AnyNonPrivate(result.ImmatureCoins))
 		{
-			throw new CoinJoinClientException(CoinjoinError.OnlyImmatureCoinsAvailable, errorMessage);
+			return CoinjoinError.OnlyImmatureCoinsAvailable;
 		}
 
-		if (anyNonPrivateBanned)
+		if (AnyNonPrivate(result.ExcludedCoins))
 		{
-			throw new CoinJoinClientException(CoinjoinError.CoinsRejected, errorMessage);
+			return CoinjoinError.OnlyExcludedCoinsAvailable;
 		}
 
-		if (anyNonPrivateExcluded)
+		if (AnyNonPrivate(result.BannedCoins))
 		{
-			throw new CoinJoinClientException(CoinjoinError.OnlyExcludedCoinsAvailable, errorMessage);
+			return CoinjoinError.CoinsRejected;
 		}
 
-		throw new CoinJoinClientException(CoinjoinError.NoCoinsEligibleToMix, "No candidate coins available to mix.");
+		return CoinjoinError.NoCoinsEligibleToMix;
 	}
 
 	private bool TryRemoveTrackedAutoStart(ConcurrentDictionary<WalletId, TrackedAutoStart> trackedAutoStarts, Wallet wallet)
@@ -496,7 +499,6 @@ public class CoinJoinManager : BackgroundService
 		var batchedPayments = wallet.BatchedPayments;
 		CoinJoinClientException? cjClientException = null;
 		var forceStop = false;
-		var unknownEnding = false;
 		try
 		{
 			var result = await finishedCoinJoin.CoinJoinTask.ConfigureAwait(false);
@@ -514,7 +516,7 @@ public class CoinJoinManager : BackgroundService
 				_coinRefrigerator.Freeze(successfulCoinjoin.Coins);
 				batchedPayments.MovePaymentsToFinished(coinjoinTxId);
 				MarkDestinationsUsed(destinationProvider, successfulCoinjoin.OutputScripts);
-				wallet.KeyManager.AddCoinjoinCosts(coinjoinTxId, successfulCoinjoin.Costs with { PaymentsTotal = paymentsTotal });
+				wallet.AddCoinjoinCosts(coinjoinTxId, successfulCoinjoin.Costs with { PaymentsTotal = paymentsTotal });
 				Logger.LogInfo(FormatLog($"{nameof(CoinJoinClient)} finished. Coinjoin transaction was broadcast.", wallet));
 			}
 			else
@@ -525,12 +527,11 @@ public class CoinJoinManager : BackgroundService
 		catch (UnknownRoundEndingException ex)
 		{
 			// The round ending is unknown - the transaction might have been broadcast.
-			// Payments are already in signed state (moved by TransactionSigned event).
-			// The reconciliation process will later check if the transaction was confirmed.
-			unknownEnding = true;
+			// Signed payments go back to pending, but they are only paid again in a transaction
+			// that conflicts with this one.
 			_coinRefrigerator.Freeze(ex.Coins);
 			MarkDestinationsUsed(destinationProvider, ex.OutputScripts);
-			Logger.LogWarning(FormatLog($"Round ending unknown - payments in signed state awaiting resolution: {ex.Message}", wallet));
+			Logger.LogWarning(FormatLog($"Round ending unknown: {ex.Message}", wallet));
 		}
 		catch (CoinJoinClientException clientException)
 		{
@@ -579,11 +580,7 @@ public class CoinJoinManager : BackgroundService
 		}
 		finally
 		{
-			// Only move payments to pending if we know the round failed.
-			if (!unknownEnding)
-			{
-				batchedPayments.MovePaymentsToPending();
-			}
+			batchedPayments.MovePaymentsToPending();
 		}
 
 		// If any coins were marked for banning, store them to file

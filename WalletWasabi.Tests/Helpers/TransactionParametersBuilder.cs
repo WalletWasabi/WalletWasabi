@@ -13,7 +13,6 @@ public class TransactionParametersBuilder
 		bool allowUnconfirmed = false,
 		bool allowDoubleSpend = false,
 		IEnumerable<OutPoint>? allowedInputs = null,
-		bool tryToSign = true,
 		bool overrideFeeProtection = false)
 	{
 		Payment = payment;
@@ -21,7 +20,6 @@ public class TransactionParametersBuilder
 		AllowUnconfirmed = allowUnconfirmed;
 		AllowDoubleSpend = allowDoubleSpend;
 		AllowedInputs = allowedInputs;
-		TryToSign = tryToSign;
 		OverrideFeeProtection = overrideFeeProtection;
 	}
 
@@ -30,7 +28,6 @@ public class TransactionParametersBuilder
 	private bool AllowUnconfirmed { get; set; }
 	private bool AllowDoubleSpend { get; set; }
 	private IEnumerable<OutPoint>? AllowedInputs { get; set; }
-	private bool TryToSign { get; set; }
 	private bool OverrideFeeProtection { get; set; }
 
 	public TransactionParametersBuilder SetPayment(PaymentIntent payment)
@@ -63,12 +60,6 @@ public class TransactionParametersBuilder
 		return this;
 	}
 
-	public TransactionParametersBuilder SetTryToSign(bool value)
-	{
-		TryToSign = value;
-		return this;
-	}
-
 	public TransactionParametersBuilder SetOverrideFeeProtection(bool value)
 	{
 		OverrideFeeProtection = value;
@@ -87,7 +78,7 @@ public class TransactionParametersBuilder
 			throw new InvalidOperationException("Fee rate is a required parameter.");
 		}
 
-		return new TransactionParameters(Payment, FeeRate, AllowUnconfirmed, AllowDoubleSpend, AllowedInputs, TryToSign, OverrideFeeProtection);
+		return new TransactionParameters(Payment, FeeRate, AllowUnconfirmed, AllowDoubleSpend, AllowedInputs, OverrideFeeProtection);
 	}
 
 	public static TransactionParametersBuilder CreateDefault()

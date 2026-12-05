@@ -1,39 +1,22 @@
 ## Release Highlights
 
-#### 🌳 Taproot support for Payjoin
-#### 🔐 Stricter security controls across the wallet
-#### 🛡️ Enhanced coinjoin blame round protection
+#### ❗ Removed compatibility passphrase feature
+#### ❗ Security updates
+#### 🔧 Improved coinjoin stability
+#### 🌙 Payjoin discontinued
 
 ## Release Summary
-Wasabi Wallet v2.8.3 adds Taproot support for Payjoin transactions, implements stricter security controls throughout the wallet, and strengthens verification of coinjoin blame rounds.
+Wasabi Wallet v2.8.5 includes security updates and polishes the coinjoin feature.
 
-### Deprecation of compatibility password feature
-Please create a new wallet if you see the following message while logging in to your wallet:
-*Compatibility passphrase was used! Please consider generating a new wallet to ensure recoverability!*
+### ❗ Removed compatibility passphrase feature
+Five years ago, because of a clipboard bug on macOS in the Avalonia UI framework, users who created wallets by pasting complex passwords (with non-ASCII characters) got their passphrase silently truncated and corrupted. Wallets created with the buggy passphrase would be unrecoverable using standard BIP39 tools. The mechanism for working around that issue was removed. Additionally, the Wasabi RPC used to strip leading and trailing whitespace from provided passwords. This behavior was removed, and passwords are now checked as is.
 
-Five years ago, because of a clipboard bug on macOS (OSX) in the Avalonia UI framework, users who created wallets by pasting complex passwords (with non-ASCII characters) got their password silently truncated and corrupted. Wallets created with the buggy passwords would be unrecoverable using standard BIP39 tools.
+### ❗ Security updates
+Updates dependencies to address disclosed vulnerabilities & adds stricter transaction verification to protect against malicious servers.
 
-The mechanism for working around that issue will soon be removed.
+### 🔧 Improved coinjoin stability
+Fixes an edge case where clients would fail to construct outputs. Inputs from partially signed coinjoins containing payments are now prioritized for the next round. Amounts below 10,000 sats can no longer be queued for coinjoin payments and get stuck.
 
-### 🌳 Payjoin now supports Taproot addresses
-Payjoin transactions now work with Taproot (P2TR) addresses. Payjoins are two-party collaborative transactions that improve fungibility.
+### 🌙 Payjoin discontinued
+Support for sending BIP78 payjoin transactions was removed to reduce code complexity and attack surface.
 
-### 🔐 Stricter security controls
-Multiple security hardening measures have been implemented:
-- Payjoin now requires Tor to be enabled for enhanced privacy
-- Improved validation of compact block filters
-- Better network diversity by connecting to nodes in different net groups
-- Fixed value-conservation checks for Payjoin sender
-
-### 🛡️ Enhanced coinjoin blame round protection
-Improved coinjoin reliability and security:
-- Clients now verify blame round inputs match the original round
-- Fixed payment stalling when only non-private coins are temporarily banned
-- Wallet no longer participates in blame rounds when it didn't sign in the original round
-
-### 🎵 Music box always visible
-The coinjoin "music box" is now always visible in the UI for easier access to coinjoin status and controls.
-
-### 🐛 Bug fixes
-- Fixed blockchain info exchange rate provider
-- Improved handling of missing Windows startup registry key

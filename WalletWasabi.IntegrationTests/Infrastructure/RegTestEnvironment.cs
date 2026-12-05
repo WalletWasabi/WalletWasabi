@@ -1,15 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NBitcoin;
-using NBitcoin.Protocol;
-using NBitcoin.Protocol.Behaviors;
-using WalletWasabi.Backend.Models;
 using WalletWasabi.BitcoinP2p;
-using WalletWasabi.Extensions;
 using WalletWasabi.BitcoinRpc;
 using WalletWasabi.Blockchain.Blocks;
 using WalletWasabi.Blockchain.Keys;
@@ -18,10 +13,10 @@ using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
 using WalletWasabi.Services;
-using WalletWasabi.Stores;
 using WalletWasabi.IntegrationTests.BitcoinCore;
 using WalletWasabi.Wallets;
 using ChainHeight = WalletWasabi.Models.Height.ChainHeight;
+using WalletWasabi.Storages;
 
 namespace WalletWasabi.IntegrationTests.Infrastructure;
 
@@ -35,7 +30,8 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 		IntegrationTestFixture fixture,
 		string workDir,
 		EventBus eventBus,
-		FilterStore filterStore,
+		SharedSqliteStorage sharedSqliteStorage,
+		FilterManager filterManager,
 		AllTransactionStore transactionStore,
 		FilterHeaderChain filterHeaderChain,
 		CpfpInfoProvider cpfpInfoProvider)
@@ -43,7 +39,8 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 		Fixture = fixture;
 		WorkDir = workDir;
 		EventBus = eventBus;
-		FilterStore = filterStore;
+		SharedSqliteStorage = sharedSqliteStorage;
+		FilterManager = filterManager;
 		TransactionStore = transactionStore;
 		FilterHeaderChain = filterHeaderChain;
 		CpfpInfoProvider = cpfpInfoProvider;
@@ -53,7 +50,8 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 	public IntegrationTestFixture Fixture { get; }
 	public string WorkDir { get; }
 	public EventBus EventBus { get; }
-	public FilterStore FilterStore { get; }
+	public SharedSqliteStorage SharedSqliteStorage { get; }
+	public FilterManager FilterManager { get; }
 	public AllTransactionStore TransactionStore { get; }
 	public FilterHeaderChain FilterHeaderChain { get; }
 	public CpfpInfoProvider CpfpInfoProvider { get; }
@@ -89,12 +87,15 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 		var eventBus = new EventBus();
 		var filterHeaderChain = new FilterHeaderChain();
 
-		var filterStore = new FilterStore(
-			Path.Combine(workDir, "filters"),
+		var sharedSqliteStorage = SharedSqliteStorage.FromFile(Path.Combine(workDir, "Shared.sqlite"));
+		var blockFilterSqliteRepository = new BlockFilterSqliteRepository(sharedSqliteStorage.GetConnectionFactory());
+
+		var filterManager = new FilterManager(
 			fixture.BitcoinCoreNode.Network,
 			filterHeaderChain,
+			blockFilterSqliteRepository,
 			eventBus);
-		await filterStore.InitializeAsync(new ChainHeight(0u), CancellationToken.None).ConfigureAwait(false);
+		await filterManager.InitializeAsync(new ChainHeight(0u), CancellationToken.None).ConfigureAwait(false);
 
 		var transactionStore = new AllTransactionStore(
 			Path.Combine(workDir, "transactions"),
@@ -110,7 +111,8 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 			fixture,
 			workDir,
 			eventBus,
-			filterStore,
+			sharedSqliteStorage,
+			filterManager,
 			transactionStore,
 			filterHeaderChain,
 			cpfpInfoProvider);
@@ -131,7 +133,7 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 	{
 		var factory = Wallet.CreateFactory(
 			Network,
-			FilterStore,
+			FilterManager,
 			TransactionStore,
 			FilterHeaderChain,
 			MempoolService,
@@ -163,14 +165,14 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 		var filterProvider = FilterProviders.CreateBitcoinRpcFilterProvider(RpcClient, blockHeaderChain);
 
 		// Use the production Synchronizer's filter generator
-		var filterGenerator = Synchronizer.CreateFilterGenerator(filterProvider, FilterStore, FilterHeaderChain, EventBus);
+		var filterGenerator = Synchronizer.CreateFilterGenerator(filterProvider, FilterManager, FilterHeaderChain, EventBus);
 
 		// Run the synchronizer until we're caught up
 		while (true)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 
-			var tip = FilterStore.GetTip();
+			var tip = FilterManager.GetTip();
 			var currentHeight = await RpcClient.GetBlockCountAsync(cancellationToken).ConfigureAwait(false);
 
 			// Check if we're synced to the current chain tip
@@ -180,6 +182,7 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 				var currentHashAtTip = await RpcClient.GetBlockHashAsync((int)(uint)tip.Header.Height, cancellationToken).ConfigureAwait(false);
 				if (currentHashAtTip == tip.Header.BlockHash)
 				{
+					FilterHeaderChain.SetServerTipHeight((uint)currentHeight);
 					break; // Fully synced and on the right chain
 				}
 			}
@@ -198,7 +201,7 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 		var blockHeaderChain = new ConcurrentChain(Network);
 
 		// Create the filter synchronization state
-		var tip = FilterStore.GetTip();
+		var tip = FilterManager.GetTip();
 		var tipHeight = tip?.Header.Height ?? ChainHeight.Genesis;
 		var synchronizationState = new FilterSynchronizationState(blockHeaderChain, FilterHeaderChain, tipHeight);
 
@@ -217,7 +220,7 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 			TimeSpan.FromMilliseconds(1000));
 
 		// Connect and handshake
-		node.VersionHandshake(cancellationToken);
+		await node.VersionHandshakeAsync(cancellationToken);
 
 		// Get the target height from Bitcoin Core
 		var targetHeight = await RpcClient.GetBlockCountAsync(cancellationToken).ConfigureAwait(false);
@@ -244,14 +247,14 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 			synchronizationState);
 
 		// Use the production Synchronizer's filter generator
-		var filterGenerator = Synchronizer.CreateFilterGenerator(filterProvider, FilterStore, FilterHeaderChain, EventBus);
+		var filterGenerator = Synchronizer.CreateFilterGenerator(filterProvider, FilterManager, FilterHeaderChain, EventBus);
 
 		// Run the synchronizer until we're caught up
 		while (true)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 
-			var currentTip = FilterStore.GetTip();
+			var currentTip = FilterManager.GetTip();
 
 			// Check if we're synced to the target height
 			if (currentTip is not null && (uint)currentTip.Header.Height >= targetHeight)
@@ -305,38 +308,6 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 	}
 
 	/// <summary>
-	/// Waits for a specific number of events to be published on the EventBus.
-	/// </summary>
-	/// <typeparam name="TEvent">The type of event to wait for.</typeparam>
-	/// <param name="count">The number of events to wait for.</param>
-	/// <param name="timeout">Maximum time to wait.</param>
-	/// <returns>The collected events.</returns>
-	public async Task<List<TEvent>> WaitForEventsAsync<TEvent>(int count, TimeSpan timeout)
-		where TEvent : notnull
-	{
-		var events = new List<TEvent>();
-		var completion = new TaskCompletionSource<List<TEvent>>();
-
-		using var cts = new CancellationTokenSource(timeout);
-		using var registration = cts.Token.Register(() =>
-			completion.TrySetException(new TimeoutException($"Timed out waiting for {count} {typeof(TEvent).Name} events. Received {events.Count}.")));
-
-		using var subscription = EventBus.Subscribe<TEvent>(e =>
-		{
-			lock (events)
-			{
-				events.Add(e);
-				if (events.Count >= count)
-				{
-					completion.TrySetResult(new List<TEvent>(events));
-				}
-			}
-		});
-
-		return await completion.Task.ConfigureAwait(false);
-	}
-
-	/// <summary>
 	/// Waits for a condition to become true.
 	/// </summary>
 	/// <param name="condition">The condition to check.</param>
@@ -366,7 +337,7 @@ public sealed class RegTestEnvironment : IAsyncDisposable
 
 	public ValueTask DisposeAsync()
 	{
-		FilterStore.Dispose();
+		SharedSqliteStorage.Dispose();
 		TransactionStore.Dispose();
 		return ValueTask.CompletedTask;
 	}

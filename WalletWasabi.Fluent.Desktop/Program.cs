@@ -22,15 +22,12 @@ using WalletWasabi.Services;
 using ReactiveUI.Avalonia;
 using WalletWasabi.Client;
 using WalletWasabi.Client.Configuration;
+using WalletWasabi.Fluent.Configuration;
 
 namespace WalletWasabi.Fluent.Desktop;
 
 public class Program
 {
-	private static int IsShuttingDownFlag;
-
-	internal static bool IsShuttingDown => Volatile.Read(ref IsShuttingDownFlag) == 1;
-
 	internal static bool IsDbusMenuShutdownException(Exception exception)
 	{
 		if (exception is not NullReferenceException)
@@ -47,9 +44,11 @@ public class Program
 		return exception.StackTrace?.Contains("Avalonia.FreeDesktop.DBusMenuExporter", StringComparison.Ordinal) == true;
 	}
 
-	// Initialization code. Don't use any Avalonia, third-party APIs or any
-	// SynchronizationContext-reliant code before AppMain is called: things aren't initialized
-	// yet and stuff might break.
+	/// <remarks>
+	/// Initialization code. Don't use any Avalonia, third-party APIs or any SynchronizationContext-reliant code before AppMain is called:
+	/// things aren't initialized yet and stuff might break.
+	/// </remarks>
+	/// <seealso cref="SingleInstanceChecker"/>
 	[STAThread]
 	public static int Main(string[] args)
 	{
@@ -89,9 +88,15 @@ public class Program
 				throw app.TerminateService.GracefulCrashException;
 			}
 
-			if (exitCode == ExitCode.Ok && app.Global is {Status: {InstallOnClose: true, InstallerFilePath: var installerFilePath}})
+			if (exitCode == ExitCode.Ok && app.Global is {Status: {InstallOnClose: true, InstallerFilePath: {Length: > 0} installerFilePath}})
 			{
 				Installer.StartInstallingNewVersion(installerFilePath);
+			}
+
+			if (AppLifetimeHelper.RestartRequested)
+			{
+				// The single-instance lock in SingleInstanceChecker is released now, so we can start a new instance of the application now.
+				AppLifetimeHelper.StartAppWithArgs();
 			}
 
 			return (int)exitCode;
@@ -109,7 +114,6 @@ public class Program
 	/// </summary>
 	private static void TerminateApplication()
 	{
-		Interlocked.Exchange(ref IsShuttingDownFlag, 1);
 		if (Application.Current is null)
 		{
 			return;
@@ -236,14 +240,19 @@ public static class WasabiAppExtensions
 					.SetupAppBuilder(services.Config.EnableGpu)
 					.AfterSetup(_ =>
 					{
+						uiConfig.StartObserving();
+
 						ThemeHelper.ApplyTheme(uiConfig.DarkModeEnabled ? Theme.Dark : Theme.Light);
 
 						if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
 						{
+							// The tray icon's menu exporter is disposed when the dispatcher starts shutting down, whatever requested the shutdown.
+							// A menu update that is still queued at that point (e.g. the Quit item got disabled while its command runs) throws afterwards.
+							var isDispatcherShuttingDown = false;
+							Dispatcher.UIThread.ShutdownStarted += (_, _) => isDispatcherShuttingDown = true;
 							Dispatcher.UIThread.UnhandledException += (_, e) =>
 							{
-								if (Program.IsShuttingDown &&
-									Program.IsDbusMenuShutdownException(e.Exception))
+								if (isDispatcherShuttingDown && Program.IsDbusMenuShutdownException(e.Exception))
 								{
 									Logger.LogWarning("Suppressing DBusMenuExporter exception during shutdown.");
 									e.Handled = true;

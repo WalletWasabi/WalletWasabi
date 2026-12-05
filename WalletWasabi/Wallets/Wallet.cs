@@ -1,28 +1,18 @@
 using Microsoft.Extensions.Hosting;
-using NBitcoin;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using WalletWasabi.Backend.Models;
 using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.Blocks;
-using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.Mempool;
-using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Blockchain.TransactionProcessing;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Crypto.Randomness;
-using WalletWasabi.Extensions;
 using WalletWasabi.FeeRateEstimation;
-using WalletWasabi.Helpers;
-using WalletWasabi.Logging;
 using WalletWasabi.Models;
 using WalletWasabi.Services;
-using WalletWasabi.Stores;
+using WalletWasabi.Storages;
 using WalletWasabi.Userfacing;
 using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.WabiSabi.Client.Batching;
+using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using static WalletWasabi.Logging.LoggerTools;
 
 namespace WalletWasabi.Wallets;
@@ -34,51 +24,63 @@ public class Wallet : BackgroundService
 	private readonly ComposedDisposable _disposables = new();
 
 	public static WalletFactory CreateFactory(
-		Network network, FilterStore filterStore, AllTransactionStore transactionStore, FilterHeaderChain filterHeaderChain,
+		Network network, FilterManager filterManager, AllTransactionStore transactionStore, FilterHeaderChain filterHeaderChain,
 		MempoolService mempoolService, ServiceConfiguration serviceConfiguration, BlockProvider blockProvider,
-		EventBus eventBus, CpfpInfoProvider cpfpInfoProvider) =>
-		keyManager => new Wallet(network, keyManager, filterStore, transactionStore, filterHeaderChain, blockProvider, mempoolService, serviceConfiguration, cpfpInfoProvider, eventBus);
+		EventBus eventBus, CpfpInfoProvider cpfpInfoProvider)
+	{
+		return keyManager =>
+		{
+			var walletId = new WalletId(Guid.NewGuid());
+			var transactionProcessor = new TransactionProcessor(transactionStore, mempoolService, keyManager, serviceConfiguration.DustThreshold, eventBus);
+			var walletFilterProcessor = new WalletFilterProcessor(keyManager, transactionStore, filterManager, filterHeaderChain, transactionProcessor, blockProvider, eventBus);
+
+			return new Wallet(walletId, network, keyManager, transactionStore, filterHeaderChain, transactionProcessor, walletFilterProcessor, serviceConfiguration, cpfpInfoProvider, eventBus);
+		};
+	}
 
 	private Wallet(
+		WalletId walletId,
 		Network network,
 		KeyManager keyManager,
-		FilterStore filterStore,
 		AllTransactionStore transactionStore,
 		FilterHeaderChain filterHeaderChain,
-		BlockProvider blockProvider,
-		MempoolService mempoolService,
+		TransactionProcessor transactionProcessor,
+		WalletFilterProcessor walletFilterProcessor,
 		ServiceConfiguration serviceConfiguration,
 		CpfpInfoProvider cpfpInfoProvider,
 		EventBus eventBus)
 	{
-		Password = "";
+		WalletId = walletId;
 		Network = network;
 		KeyManager = keyManager;
+		TransactionStore = transactionStore;
+		Password = "";
+		FilterHeaderChain = filterHeaderChain;
+		TransactionProcessor = transactionProcessor;
+		WalletFilterProcessor = walletFilterProcessor;
 		ServiceConfiguration = serviceConfiguration;
 		CpfpInfoProvider = cpfpInfoProvider;
-		DestinationProvider = new InternalDestinationProvider(KeyManager);
-		_filterStore = filterStore;
-		TransactionStore = transactionStore;
-		FilterHeaderChain = filterHeaderChain;
-
-		TransactionProcessor = new TransactionProcessor(TransactionStore, mempoolService, keyManager, ServiceConfiguration.DustThreshold, eventBus);
-		WalletFilterProcessor = new WalletFilterProcessor(keyManager, TransactionStore, _filterStore, FilterHeaderChain, TransactionProcessor, blockProvider, eventBus);
-		Coins = TransactionProcessor.Coins;
-		BatchedPayments = new PaymentBatch();
-		OutputProvider = new PaymentAwareOutputProvider(DestinationProvider, BatchedPayments, RandomnessProviders.Secure);
 		_eventBus = eventBus;
-		WalletId = new WalletId(Guid.NewGuid());
+
+		Coins = TransactionProcessor.Coins;
+
+		BatchedPayments = new PaymentBatch(Coins);
+		DestinationProvider = new InternalDestinationProvider(KeyManager);
+		OutputProvider = new PaymentAwareOutputProvider(DestinationProvider, BatchedPayments, RandomnessProviders.Secure);
+		_lastFilterProcess = keyManager.GetBestHeight();
 
 		_eventBus.Subscribe<MiningFeeRatesChanged>(e => FeeRateEstimations = e.AllFeeEstimate)
 			.DisposeUsing(_disposables);
+
 		_eventBus.Subscribe<WalletRelevantTransactionProcessed>(e =>
-		{
-			if (e.WalletName == WalletName)
 			{
-				WalletRelevantTransactionProcessed(e.Result);
-			}
-		})
+				if (e.WalletName == WalletName)
+				{
+					WalletRelevantTransactionProcessed(e.Result);
+				}
+			})
 			.DisposeUsing(_disposables);
+
 		_eventBus.Subscribe<NewTransactionInMempool>(e => Mempool_TransactionReceived(e.Transaction))
 			.DisposeUsing(_disposables);
 		_eventBus.Subscribe<FilterProcessed>(e => _lastFilterProcess = e.Filter.Header.Height)
@@ -86,8 +88,7 @@ public class Wallet : BackgroundService
 	}
 
 	private readonly EventBus _eventBus;
-	private readonly FilterStore _filterStore;
-	private ChainHeight _lastFilterProcess = 0;
+	private ChainHeight _lastFilterProcess;
 	public AllTransactionStore TransactionStore { get; }
 	public FilterHeaderChain FilterHeaderChain { get; }
 
@@ -218,19 +219,18 @@ public class Wallet : BackgroundService
 		return pcPrivate;
 	}
 
-	public bool TryLogin(string password, out string? compatibilityPasswordUsed)
+	/// <remarks>Note that the operation is slow (i.e. hundreds of milliseconds or more). Do not run on the UI thread.</remarks>
+	public bool TryLogin(string password)
 	{
-		compatibilityPasswordUsed = null;
-
 		if (KeyManager.IsWatchOnly)
 		{
 			IsLoggedIn = true;
 			Password = "";
 		}
-		else if (PasswordHelper.TryPassword(KeyManager, password, out compatibilityPasswordUsed))
+		else if (PasswordHelper.TryPassword(KeyManager, password))
 		{
 			IsLoggedIn = true;
-			Password = compatibilityPasswordUsed ?? Guard.Correct(password);
+			Password = password;
 			KeyChain = new KeyChain(KeyManager, Password);
 		}
 
@@ -300,6 +300,12 @@ public class Wallet : BackgroundService
 		_eventBus.Publish(new PaymentBatchChanged(BatchedPayments.GetPayments()));
 	}
 
+	public void AddCoinjoinCosts(uint256 transactionId, CoinjoinCosts coinjoinCosts)
+	{
+		KeyManager.AddCoinjoinCosts(transactionId, coinjoinCosts);
+		_eventBus.Publish(new CoinjoinCostsAdded(WalletName, transactionId, coinjoinCosts));
+	}
+
 	/// <inheritdoc/>
 	public override async Task StopAsync(CancellationToken cancel)
 	{
@@ -318,10 +324,15 @@ public class Wallet : BackgroundService
 			{
 				CpfpInfoProvider.ScheduleRequest(e.Transaction);
 			}
+		}
+		catch (Exception ex)
+		{
+			Logger.LogError(FormatLog(ex.ToString(), this));
+		}
 
-			// Check if this transaction resolves any uncertain payments in coinjoins
-			// If the transaction has outputs matching our pending payments, mark them as finished.
-			if (BatchedPayments.AreThereUncertainPayments && BatchedPayments.TryResolvePaymentsWithTransaction(e.Transaction))
+		try
+		{
+			if (BatchedPayments.TryResolvePaymentsWithTransaction(e.Transaction))
 			{
 				_eventBus.Publish(new PaymentBatchChanged(BatchedPayments.GetPayments()));
 			}
@@ -355,14 +366,22 @@ public class Wallet : BackgroundService
 		TransactionProcessor.Process(TransactionStore.ConfirmedStore.GetTransactions());
 
 		int i = 0;
-		while (_lastFilterProcess < FilterHeaderChain.ServerTipHeight)
+		while (true)
 		{
+			var lastFilterProcess = _lastFilterProcess;
+			var serverTipHeight = FilterHeaderChain.ServerTipHeight;
+
+			if (serverTipHeight > ChainHeight.Genesis && lastFilterProcess >= serverTipHeight)
+			{
+				break;
+			}
+
 			i++;
 
 			// Every ten seconds, log a message to indicate that the wallet is waiting for filters to be processed.
 			if (i % 100 == 0)
 			{
-				Logger.LogDebug(FormatLog($"Waiting until filters are processed ({_lastFilterProcess} < {FilterHeaderChain.ServerTipHeight})", this));
+				Logger.LogDebug(FormatLog($"Waiting until filters are processed ({lastFilterProcess} < {serverTipHeight})", this));
 			}
 
 			await Task.Delay(100, cancellationToken).ConfigureAwait(false);

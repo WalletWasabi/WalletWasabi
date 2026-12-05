@@ -1,6 +1,7 @@
 using NBitcoin;
 using NBitcoin.DataEncoders;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -9,6 +10,7 @@ using WalletWasabi.BitcoinRpc;
 using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Crypto;
 using WalletWasabi.WabiSabi.Client;
+using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 
 namespace WalletWasabi.Tests.UnitTests;
 
@@ -94,15 +96,25 @@ public class TestWallet : IKeyChain, IDestinationProvider
 				ScriptPubKeyType.Segwit);
 	}
 
-	public Transaction Sign(Transaction transaction, Coin coin, PrecomputedTransactionData precomputeTransactionData)
+	public PSBT Sign(PSBT psbt)
 	{
-		if (!ScriptPubKeys.TryGetValue(coin.ScriptPubKey, out var extKey))
+		foreach (var input in psbt.Inputs)
 		{
-			throw new ArgumentException("Destination doesn't belong to this wallet.");
+			var utxo = input.GetTxOut();
+			if (utxo is null)
+			{
+				continue;
+			}
+
+			if (!ScriptPubKeys.TryGetValue(utxo.ScriptPubKey, out var extKey))
+			{
+				continue;
+			}
+
+			psbt.SignWithKeys(extKey.PrivateKey.GetBitcoinSecret(Rpc.Network));
 		}
 
-		transaction.Sign(extKey.PrivateKey.GetBitcoinSecret(Rpc.Network), coin);
-		return transaction;
+		return psbt;
 	}
 
 	public void TrySetScriptStates(KeyState state, IEnumerable<Script> scripts)
@@ -113,7 +125,7 @@ public class TestWallet : IKeyChain, IDestinationProvider
 	public IEnumerable<IDestination> GetNextDestinations(int count, bool preferTaproot) =>
 		Enumerable.Range(0, count).Select(_ => CreateNewAddress());
 
-	public IEnumerable<ScriptType> SupportedScriptTypes { get; } = [ScriptType.P2WPKH];
+	public ImmutableHashSet<ScriptType> SupportedScriptTypes { get; } = [ScriptType.P2WPKH];
 
 	public void ScanTransaction(Transaction tx)
 	{

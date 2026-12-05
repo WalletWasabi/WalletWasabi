@@ -1,19 +1,8 @@
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.IO;
-using System.Linq;
 using System.Text.Json.Nodes;
-using System.Threading.Tasks;
-using NBitcoin;
-using WabiSabi.CredentialRequesting;
 using WabiSabi.Crypto;
-using WalletWasabi.Crypto;
-using WalletWasabi.Helpers;
-using WalletWasabi.WabiSabi.Coordinator.Models;
-using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Models;
-using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 using static WalletWasabi.JsonConverters.ReflectionUtils;
+using ProtocolConstants = WalletWasabi.WabiSabi.ProtocolConstants;
 
 namespace WalletWasabi.Serialization;
 
@@ -55,7 +44,7 @@ public static partial class Encode
 			("Network", String(p.Network.Name)),
 			("MiningFeeRate", FeeRate(p.MiningFeeRate)),
 			("CoordinationFeeRate", CoordinationFeeRate() ),
-			("MaxSuggestedAmount",  MoneySatoshis(p.MaxSuggestedAmount)),
+			("MaxSuggestedAmount",  MoneySatoshis(p.MaxAmountCredentialValue)),
 			("MinInputCountByRound", Int(p.MinInputCountByRound)),
 			("MaxInputCountByRound", Int(p.MaxInputCountByRound) ),
 			("AllowedInputAmounts", MoneyRange(p.AllowedInputAmounts)),
@@ -287,7 +276,7 @@ public static partial class Encode
 		]);
 
 
-	public static JsonNode HummanMonitorRoundResponse(HumanMonitorRoundResponse rs) =>
+	public static JsonNode HumanMonitorRoundResponse(HumanMonitorRoundResponse rs) =>
 		Object([
 			("RoundId", UInt256(rs.RoundId)),
 			("IsBlameRound", Bool(rs.IsBlameRound)),
@@ -299,7 +288,7 @@ public static partial class Encode
 
 	public static JsonNode HumanMonitorResponse(HumanMonitorResponse rs) =>
 		Object([
-			("RoundStates", Array(rs.RoundStates.Select(HummanMonitorRoundResponse)))
+			("RoundStates", Array(rs.RoundStates.Select(HumanMonitorRoundResponse)))
 		]);
 
 	public static JsonNode Error(Error e) =>
@@ -357,16 +346,16 @@ public static partial class Decode
 
 	public static Decoder<ZeroCredentialsRequest> ZeroCredentialsRequest =>
 		Object(get => CreateInstance<ZeroCredentialsRequest>([
-			get.Required("Requested", Array(IssuanceRequest)),
-			get.Required("Proofs", Array(Proof))
+			get.Required("Requested", Array(IssuanceRequest, ProtocolConstants.CredentialNumber)),
+			get.Required("Proofs", Array(Proof, ProtocolConstants.MaxProofsPerRequest))
 			]));
 
 	public static Decoder<RealCredentialsRequest> RealCredentialsRequest =>
 		Object(get => CreateInstance<RealCredentialsRequest>([
 			get.Required("Delta", Int64),
-			get.Required("Presented", Array(CredentialPresentation)),
-			get.Required("Requested", Array(IssuanceRequest)),
-			get.Required("Proofs", Array(Proof))
+			get.Required("Presented", Array(CredentialPresentation, ProtocolConstants.CredentialNumber)),
+			get.Required("Requested", Array(IssuanceRequest, ProtocolConstants.CredentialNumber)),
+			get.Required("Proofs", Array(Proof, ProtocolConstants.MaxProofsPerRequest))
 			])).Catch();
 
 	public static Decoder<CredentialsResponse> CredentialsResponse =>
@@ -423,7 +412,6 @@ public static partial class Decode
 		Object(get => new RoundParameters(
 			get.Required("Network", Network),
 			get.Required("MiningFeeRate", FeeRate),
-			get.Required("MaxSuggestedAmount",  MoneySatoshis),
 			get.Required("MinInputCountByRound", Int),
 			get.Required("MaxInputCountByRound", Int),
 			get.Required("AllowedInputAmounts", MoneyRange),
@@ -561,8 +549,8 @@ public static partial class Decode
 
 	private static Decoder<RoundStateRequest> RoundStateRequest =>
 		Object(get => new RoundStateRequest(
-			get.Required("RoundCheckpoints", Array(RoundStateCheckpoint)).ToImmutableList()
-		));
+			get.Required("RoundCheckpoints", Array(RoundStateCheckpoint, ProtocolConstants.MaxRoundCheckpoints)).ToImmutableList()
+		)).Catch();
 
 	private static  Decoder<RoundStateResponse> RoundStateResponse =>
 		Object(get => new RoundStateResponse(

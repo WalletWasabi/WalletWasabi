@@ -1,15 +1,8 @@
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
-using NBitcoin;
 using NBitcoin.Policy;
 using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.TransactionBuilding;
-using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Exceptions;
-using WalletWasabi.Logging;
-using WalletWasabi.Models;
-using WalletWasabi.Wallets;
 
 namespace WalletWasabi.Helpers;
 
@@ -23,12 +16,11 @@ public static class FeeHelpers
 		FeeRate startingFeeRate,
 		IEnumerable<SmartCoin> coins,
 		bool subtractFee,
-		[NotNullWhen(true)] out FeeRate? maxFeeRate,
-		bool tryToSign = false)
+		[NotNullWhen(true)] out FeeRate? maxFeeRate)
 	{
 		maxFeeRate = SeekMaxFeeRate(
 			startingFeeRate,
-			feeRate => wallet.BuildTransaction(destination, amount, labels, feeRate, coins, subtractFee, null, tryToSign));
+			feeRate => wallet.BuildTransaction(destination, amount, labels, feeRate, coins, subtractFee));
 
 		return maxFeeRate is not null;
 	}
@@ -38,18 +30,15 @@ public static class FeeHelpers
 		PaymentIntent payments,
 		FeeRate startingFeeRate,
 		IEnumerable<SmartCoin> coins,
-		[NotNullWhen(true)] out FeeRate? maxFeeRate,
-		bool tryToSign = false)
+		[NotNullWhen(true)] out FeeRate? maxFeeRate)
 	{
 		maxFeeRate = SeekMaxFeeRate(
 			startingFeeRate,
 			feeRate => wallet.BuildTransaction(
-				wallet.Password,
 				payments,
 				FeeStrategy.CreateFromFeeRate(feeRate),
 				allowUnconfirmed: true,
-				allowedInputs: coins.Select(c => c.Outpoint),
-				tryToSign: tryToSign));
+				allowedInputs: coins.Select(c => c.Outpoint)));
 
 		return maxFeeRate is not null;
 	}

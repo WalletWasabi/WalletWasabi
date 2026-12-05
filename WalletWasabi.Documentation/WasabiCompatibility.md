@@ -17,7 +17,7 @@ This document lists all the officially supported software and devices by Wasabi 
 - **ColdCard**: MK1, MK2, MK3, MK4, Q
 - **Ledger**: Nano S, Nano S Plus, Nano X
 - **Blockstream**: Jade
-- **BitBox**: BitBox02-BtcOnly<sup>1*</sup>
+- **BitBox**: BitBox02-BtcOnly, BitBox02 Nova<sup>1*</sup>
 
 <sup><sup>1*</sup> The device by default asks for a "Pairing code", currently, there is no such function in Wasabi. Therefore, either disable the feature or unlock the device with BitBoxApp or hwi-qt before using it with Wasabi.</sup>
 
@@ -31,8 +31,8 @@ This document lists all the officially supported software and devices by Wasabi 
 ## What is required to run Wasabi Wallet on officially supported Operating Systems?
 
 Wasabi dependencies are:
-- .NET 10.0 [reqs](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
-- Avalonia [reqs](https://github.com/AvaloniaUI/Avalonia/wiki/Runtime-Requirements).
+- .NET 11.0 ([requirements](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md)).
+- Avalonia ([requirements](https://github.com/AvaloniaUI/Avalonia/wiki/Runtime-Requirements)).
 
 ## What are the bottlenecks of officially supporting Hardware Wallets?
 

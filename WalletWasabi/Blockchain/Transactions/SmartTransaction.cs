@@ -46,7 +46,7 @@ public class SmartTransaction : IEquatable<SmartTransaction>
 		_isWasabi2Cj = new Lazy<bool>(
 			() => Transaction.Outputs.Count >= 2 // Sanity check.
 			&& Transaction.Inputs.Count >= 21 // 21 is the absolute minimum input count
-			&& OutputValues.Count(x => BlockchainAnalyzer.StdDenoms.Contains(x)) > OutputValues.Length * 0.8 // Most of the outputs contains the denomination.
+			&& OutputValues.Count(x => Anonymity.StdDenoms.Contains(x)) > OutputValues.Length * 0.8 // Most of the outputs contains the denomination.
 			&& OutputValues.Zip(OutputValues.Skip(1)).All(p => p.First >= p.Second), // Outputs are ordered descending.
 			isThreadSafe: true);
 	}
@@ -114,7 +114,7 @@ public class SmartTransaction : IEquatable<SmartTransaction>
 		{
 			WalletVirtualInputsCache ??= WalletInputs
 				.GroupBy(i => i.HdPubKey.PubKey)
-				.Select(g => new WalletVirtualInput(g.Key.ToBytes(), g.ToHashSet()))
+				.Select(g => new WalletVirtualInput(g.ToHashSet()))
 				.ToHashSet();
 			return WalletVirtualInputsCache;
 		}
@@ -127,7 +127,7 @@ public class SmartTransaction : IEquatable<SmartTransaction>
 		{
 			WalletVirtualOutputsCache ??= WalletOutputs
 				.GroupBy(o => o.HdPubKey.PubKey)
-				.Select(g => new WalletVirtualOutput(g.Key.ToBytes(), g.ToHashSet()))
+				.Select(g => new WalletVirtualOutput(g.ToHashSet()))
 				.ToHashSet();
 			return WalletVirtualOutputsCache;
 		}
@@ -139,9 +139,9 @@ public class SmartTransaction : IEquatable<SmartTransaction>
 		get
 		{
 			ForeignVirtualOutputsCache ??= ForeignOutputs
-					.GroupBy(o => o.TxOut.ScriptPubKey.ExtractKeyId(), new ByteArrayEqualityComparer())
-					.Select(g => new ForeignVirtualOutput(g.Key, g.Sum(o => o.TxOut.Value), g.Select(o => new OutPoint(GetHash(), o.N)).ToHashSet()))
-					.ToHashSet();
+				.GroupBy(o => o.TxOut.ScriptPubKey.ExtractKeyId(), new ByteArrayEqualityComparer())
+				.Select(g => new ForeignVirtualOutput(g.Sum(o => o.TxOut.Value), g.Select(o => new OutPoint(GetHash(), o.N)).ToHashSet()))
+				.ToHashSet();
 			return ForeignVirtualOutputsCache;
 		}
 	}

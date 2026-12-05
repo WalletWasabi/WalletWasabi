@@ -21,6 +21,7 @@ using WalletWasabi.Blockchain.TransactionBroadcasting;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Client.Configuration;
 using WalletWasabi.Client.Rpc;
+using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Discoverability;
 using WalletWasabi.Extensions;
 using WalletWasabi.FeeRateEstimation;
@@ -32,7 +33,7 @@ using WalletWasabi.Rpc;
 using WalletWasabi.Services;
 using WalletWasabi.Services.NodesManagement;
 using WalletWasabi.Services.Terminate;
-using WalletWasabi.Stores;
+using WalletWasabi.Storages;
 using WalletWasabi.Tor;
 using WalletWasabi.Tor.Control;
 using WalletWasabi.Tor.StatusChecker;
@@ -43,7 +44,6 @@ using WalletWasabi.WabiSabi.Client.CoinJoin.Manager;
 using WalletWasabi.WabiSabi.Client.RoundStateAwaiters;
 using WalletWasabi.WabiSabi.Models;
 using WalletWasabi.Wallets;
-using WalletWasabi.Wallets.Exchange;
 using WalletWasabi.WebClients.Wasabi;
 using static WalletWasabi.Services.Workers;
 using ChainHeight = WalletWasabi.Models.Height.ChainHeight;
@@ -61,7 +61,7 @@ public class Global
 		Config = config;
 		TorSettings = new TorSettings(
 			DataDir,
-			distributionFolderPath: EnvironmentHelpers.GetFullBaseDirectory(),
+			wasabiInstallationFolderPath: EnvironmentHelpers.GetFullBaseDirectory(),
 			terminateOnExit: Config.TerminateTorOnExit,
 			torMode: Config.UseTor,
 			socksPort: config.TorSocksPort,
@@ -86,22 +86,32 @@ public class Global
 		TransactionStore = new AllTransactionStore(networkWorkFolderPath, Network);
 		TransactionStore.DisposeUsing(_disposables);
 
-		FilterStore = new FilterStore(Path.Combine(networkWorkFolderPath, "IndexStore"), Network, FilterHeaders, EventBus);
-		FilterStore.DisposeUsing(_disposables);
+		var sqliteDbFilePath = Path.Combine(networkWorkFolderPath, "IndexStore", "IndexStore.sqlite");
+
+		if (Network == Network.RegTest)
+		{
+			SqliteStorageHelper.DeleteDatabaseFiles(sqliteDbFilePath);
+		}
+
+		var sharedSqliteStorage = SharedSqliteStorage.FromFile(sqliteDbFilePath);
+		sharedSqliteStorage.DisposeUsing(_disposables);
+		var blockFilterSqliteRepository = new BlockFilterSqliteRepository(sharedSqliteStorage.GetConnectionFactory());
+
+		FilterManager = new FilterManager(Network, FilterHeaders, blockFilterSqliteRepository, EventBus);
 
 		ExternalSourcesHttpClientFactory = BuildHttpClientFactory();
 
 		var p2PDataDir = GetBitcoinP2PNetworkDirectory();
 		_blockHeaders = ConfigureBlockHeaderChain(p2PDataDir);
 
-		_p2pConnectionManager = ConfigureNodeConnectionManager();
+		_p2pConnectionManager = ConfigureP2pConnectionManager();
 		_bitcoinRpcClient = ConfigureBitcoinRpcClient();
 		var cpfpProvider = ConfigureCpfpInfoProvider();
 		var blockProvider = ConfigureBlockProvider(_p2pConnectionManager, fileSystemBlockRepository);
 
 		var walletFactory = Wallet.CreateFactory(
 			Config.Network,
-			FilterStore,
+			FilterManager,
 			TransactionStore,
 			FilterHeaders,
 			_mempoolService,
@@ -142,7 +152,7 @@ public class Global
 	public TorSettings TorSettings { get; }
 
 	public FilterHeaderChain FilterHeaders { get; }
-	public FilterStore FilterStore { get; }
+	public FilterManager FilterManager { get; }
 	public AllTransactionStore TransactionStore { get; }
 	public IHttpClientFactory ExternalSourcesHttpClientFactory { get; }
 	public Config Config { get; }
@@ -205,27 +215,8 @@ public class Global
 		}
 	}
 
-	private P2pConnectionManager ConfigureNodeConnectionManager()
+	private P2pConnectionManager ConfigureP2pConnectionManager()
 	{
-		if (Network == Network.Main)
-		{
-			if (Network.DNSSeeds is List<DNSSeedData> dnsSeeds)
-			{
-				dnsSeeds.Add(new DNSSeedData("petertodd.net", "seed.btc.petertodd.net"));
-				dnsSeeds.Add(new DNSSeedData("sprovoost.nl", "seed.bitcoin.sprovoost.nl"));
-				dnsSeeds.Add(new DNSSeedData("emzy.de", "dnsseed.emzy.de"));
-				dnsSeeds.Add(new DNSSeedData("wiz.biz", "seed.bitcoin.wiz.biz"));
-				dnsSeeds.Add(new DNSSeedData("achownodes.xyz", "seed.mainnet.achownodes.xyz"));
-			}
-		}
-		if (Network == Bitcoin.Instance.Signet)
-		{
-			if (Network.DNSSeeds is List<DNSSeedData> dnsSeeds)
-			{
-				dnsSeeds.Add(new DNSSeedData("sprovoost.nl", "seed.signet.bitcoin.sprovoost.nl"));
-				dnsSeeds.Add(new DNSSeedData("achownodes.xyz", "seed.signet.achownodes.xyz"));
-			}
-		}
 		if (Network == Network.RegTest)
 		{
 			if (Network.SeedNodes is List<NetworkAddress> addresses)
@@ -282,18 +273,14 @@ public class Global
 		var torEndpoint = Config.UseTor != TorMode.Disabled ? TorSettings.SocksEndpoint : null;
 		IDnsResolver dnsResolver = torEndpoint is not null
 			? new DnsSocksResolver(torEndpoint){ StreamIsolation = true }
-			: DnsResolver.Instance;
+			: NBitcoin.Protocol.DnsResolver.Instance;
 
-		var manager = new P2pConnectionManager(
-			Network,
-			EventBus,
-			dnsResolver,
-			TimeSpan.FromSeconds(15),
-			torSocks5: torEndpoint);
+		var manager = new P2pConnectionManager(Network, EventBus, dnsResolver, connectionTimeout: TimeSpan.FromSeconds(15), torSocks5: torEndpoint);
+
+		manager.AddBehavior(new BlockHeadersChainBehavior(_blockHeaders, FilterHeaders, EventBus));
 
 		if (!Config.BlockOnlyMode)
 		{
-			manager.AddBehavior(new BlockHeadersChainBehavior(_blockHeaders, FilterHeaders, EventBus));
 			manager.AddBehavior(new P2pBehavior(_mempoolService));
 		}
 
@@ -312,6 +299,7 @@ public class Global
 		}
 		else if (!RPCCredentialString.TryParse(credentialString, out credentials))
 		{
+			Logger.LogWarning("Failed to parse RPC credentials.");
 			return null;
 		}
 
@@ -331,8 +319,9 @@ public class Global
 		{
 			internalRpcClient = new RPCClient(credentials, bitcoinRpcUri, Network);
 		}
-		catch (ArgumentException)
+		catch (ArgumentException ex)
 		{
+			Logger.LogWarning($"Failed to connect to Bitcoin RPC using '{bitcoinRpcUri}'.", ex);
 			return null;
 		}
 
@@ -342,6 +331,7 @@ public class Global
 			internalRpcClient.HttpClient = ExternalSourcesHttpClientFactory.CreateClient("long-live-rpc-connection");
 		}
 
+		Logger.LogDebug($"Configured Bitcoin RPC to use {bitcoinRpcUri}.");
 		return new RpcClientBase(internalRpcClient);
 	}
 
@@ -408,7 +398,7 @@ public class Global
 				rpcProvider => rpcProvider,
 				_ =>
 				{
-					var tip = FilterStore.GetTip()!.Header;
+					var tip = FilterManager.GetTip()!.Header;
 					var synchronizationState = new FilterSynchronizationState(_blockHeaders, FilterHeaders, tip.Height, EventBus);
 					_p2pConnectionManager.AddBehavior(new CompactFilterBehavior(synchronizationState, _blockHeaders, EventBus));
 
@@ -417,7 +407,7 @@ public class Global
 
 
 		var (pause, resume, serviceLoop) =
-			Continuously(Synchronizer.CreateFilterGenerator(filtersProvider, FilterStore, FilterHeaders, EventBus));
+			Continuously(Synchronizer.CreateFilterGenerator(filtersProvider, FilterManager, FilterHeaders, EventBus));
 
 		if (supportsBlockFiltersResult.IsOk)
 		{
@@ -476,28 +466,30 @@ public class Global
 
 	private void ConfigureExchangeRateUpdater(CancellationToken cancellationToken)
 	{
-		var mempoolSpaceExchangeProvider = ExchangeRateProviders.MempoolSpaceAsync(ExternalSourcesHttpClientFactory);
-		var blockchainInfoExchangeProvider = ExchangeRateProviders.BlockchainInfoAsync(ExternalSourcesHttpClientFactory);
-		var coinGeckoExchangeProvider = ExchangeRateProviders.CoinGeckoAsync(ExternalSourcesHttpClientFactory);
-		var geminiExchangeProvider = ExchangeRateProviders.GeminiAsync(ExternalSourcesHttpClientFactory);
+		var fetcherFactory = ExchangeRateProviders.FetcherFactory(ExternalSourcesHttpClientFactory);
+		var mempoolSpaceProvider = ExchangeRateProviders.MempoolSpaceAsync(fetcherFactory);
+		var blockchainInfoProvider = ExchangeRateProviders.BlockchainInfoAsync(fetcherFactory);
+		var coinGeckoProvider = ExchangeRateProviders.CoinGeckoAsync(fetcherFactory);
+		var geminiProvider = ExchangeRateProviders.GeminiAsync(fetcherFactory);
+
 		ExchangeRateProvider exchangeRateProvider = Config.ExchangeRateProvider.ToLower() switch
 		{
-			"mempoolspace" => ExchangeRateProviders.Composed([mempoolSpaceExchangeProvider, blockchainInfoExchangeProvider, coinGeckoExchangeProvider, geminiExchangeProvider ]),
-			"blockchaininfo" => ExchangeRateProviders.Composed([blockchainInfoExchangeProvider, mempoolSpaceExchangeProvider, coinGeckoExchangeProvider, geminiExchangeProvider]),
-			"coingecko" => ExchangeRateProviders.Composed([coinGeckoExchangeProvider, mempoolSpaceExchangeProvider, blockchainInfoExchangeProvider, geminiExchangeProvider]),
-			"gemini" => ExchangeRateProviders.Composed([geminiExchangeProvider, blockchainInfoExchangeProvider, blockchainInfoExchangeProvider, coinGeckoExchangeProvider, ]),
+			"mempoolspace" => ExchangeRateProviders.Composed([mempoolSpaceProvider, blockchainInfoProvider, coinGeckoProvider, geminiProvider ]),
+			"blockchaininfo" => ExchangeRateProviders.Composed([blockchainInfoProvider, mempoolSpaceProvider, coinGeckoProvider, geminiProvider]),
+			"coingecko" => ExchangeRateProviders.Composed([coinGeckoProvider, mempoolSpaceProvider, blockchainInfoProvider, geminiProvider]),
+			"gemini" => ExchangeRateProviders.Composed([geminiProvider, mempoolSpaceProvider, blockchainInfoProvider, coinGeckoProvider, ]),
 			"" or "none" => ExchangeRateProviders.NoneAsync(),
 			var providerName => throw new ArgumentException( $"Not supported exchange rate provider '{providerName}'. Default: '{Constants.DefaultExchangeRateProvider}'")
 		};
 
-		var exchangeFeeRateUpdater = Spawn(ExchangeRateUpdater.ServiceName,
+		var exchangeRateUpdater = Spawn(ExchangeRateUpdater.ServiceName,
 				Service("Exchange Rate Updater",
 					Periodically(
 						TimeSpan.FromMinutes(20),
-						0m,
+						[],
 						ExchangeRateUpdater.CreateExchangeRateUpdater(exchangeRateProvider, EventBus))), cancellationToken);
-		exchangeFeeRateUpdater.DisposeUsing(_disposables);
-		EventBus.Subscribe<Tick>(_ => exchangeFeeRateUpdater.Post(new ExchangeRateUpdater.UpdateMessage()))
+		exchangeRateUpdater.DisposeUsing(_disposables);
+		EventBus.Subscribe<Tick>(_ => exchangeRateUpdater.Post(UpdateMessage.Instance))
 			.DisposeUsing(_disposables);
 	}
 
@@ -509,7 +501,13 @@ public class Global
 			return;
 		}
 
-		Uri[] relayUrls = [new ("wss://relay.primal.net"), new("wss://nos.lol"), new("wss://nostr.mom")];
+		Uri[] relayUrls = [
+			new("wss://relay.primal.net"),
+			new("wss://purplerelay.com"),
+			new("wss://relay.wasabiwallet.io"),
+			new("wss://relay.damus.io"),
+			new("wss://nostr.azzamo.net")
+		];
 		var nostrClientFactory = () => NostrClientFactory.Create(relayUrls, TorSettings.SocksEndpoint);
 
 		// The feature is disabled on linux at the moment because we install Wasabi Wallet as a Debian package.
@@ -551,7 +549,7 @@ public class Global
 		try
 		{
 			await TransactionStore.InitializeAsync(cancellationToken).ConfigureAwait(false);
-			await FilterStore.InitializeAsync(CalculateSafestHeight(), cancellationToken).ConfigureAwait(false);
+			await FilterManager.InitializeAsync(CalculateSafestHeight(), cancellationToken).ConfigureAwait(false);
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
@@ -644,11 +642,16 @@ public class Global
 
 	private async Task StartRpcServerAsync(TerminateService terminateService, CancellationToken cancel)
 	{
-		// HttpListener doesn't support onion services as prefix and for that reason we have no alternative
-		// other than using
+		// HttpListener cannot listen on an onion address, so the onion service forwards to this loopback port.
 		var prefixes = OnionServiceUri is { }
-			? Config.JsonRpcServerPrefixes.Append($"http://+:37129/").ToArray()
+			? Config.JsonRpcServerPrefixes.Append("http://127.0.0.1:37129/").ToArray()
 			: Config.JsonRpcServerPrefixes;
+
+		if (Config.JsonRpcServerEnabled && (string.IsNullOrEmpty(Config.JsonRpcUser) || string.IsNullOrEmpty(Config.JsonRpcPassword)))
+		{
+			Logger.LogWarning($"{nameof(JsonRpcServer)} is not started because {nameof(Config.JsonRpcUser)} or {nameof(Config.JsonRpcPassword)} is empty.");
+			return;
+		}
 
 		var jsonRpcServerConfig = new JsonRpcServerConfiguration(Config.JsonRpcServerEnabled, Config.JsonRpcUser, Config.JsonRpcPassword, prefixes, Config.Network);
 		if (jsonRpcServerConfig.IsEnabled)
@@ -659,7 +662,6 @@ public class Global
 			try
 			{
 				await RpcServer.StartAsync(cancel).ConfigureAwait(false);
-				RpcServer.DisposeUsing(_disposables);
 			}
 			catch (HttpListenerException e)
 			{
@@ -673,7 +675,7 @@ public class Global
 	{
 		if (Config.UseTor != TorMode.Disabled)
 		{
-			TorProcessManager processManager = new(TorSettings, EventBus);
+			TorProcessManager processManager = new(EventBus);
 			_torManager = new TorManager(TorSettings, processManager);
 			_torManager.DisposeUsing(_asyncDisposables);
 			await _torManager.StartAsync(attempts: 3, cancellationToken).ConfigureAwait(false);

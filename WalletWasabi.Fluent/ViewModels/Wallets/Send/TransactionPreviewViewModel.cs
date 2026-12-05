@@ -27,14 +27,14 @@ namespace WalletWasabi.Fluent.ViewModels.Wallets.Send;
 [NavigationMetaData(Title = "Transaction Preview")]
 public partial class TransactionPreviewViewModel : RoutableViewModel
 {
-	private readonly Stack<(BuildTransactionResult, TransactionInfo)> _undoHistory;
+	private readonly Stack<(UnsignedTransactionResult, TransactionInfo)> _undoHistory;
 	private readonly Wallet _wallet;
 	private readonly IWalletModel _walletModel;
 	private readonly SendFlowModel _sendFlow;
 	private TransactionInfo _info;
 	private TransactionInfo _currentTransactionInfo;
 	private CancellationTokenSource _cancellationTokenSource;
-	[AutoNotify] private BuildTransactionResult? _transaction;
+	[AutoNotify] private UnsignedTransactionResult? _transaction;
 	[AutoNotify] private string _nextButtonText;
 	[AutoNotify] private TransactionSummaryViewModel? _displayedTransactionSummary;
 	[AutoNotify] private bool _canUndo;
@@ -136,7 +136,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		}
 	}
 
-	private void UpdateTransaction(TransactionSummaryViewModel summary, BuildTransactionResult transaction, bool addToUndoHistory = true)
+	private void UpdateTransaction(TransactionSummaryViewModel summary, UnsignedTransactionResult unsignedTransaction, bool addToUndoHistory = true)
 	{
 		if (!summary.IsPreview)
 		{
@@ -145,13 +145,13 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 				AddToUndoHistory();
 			}
 
-			Transaction = transaction;
+			Transaction = unsignedTransaction;
 			_currentTransactionInfo = _info.Clone();
 
 			UpdateFeeAdjustability();
 		}
 
-		summary.UpdateTransaction(transaction, _info);
+		summary.UpdateTransaction(unsignedTransaction, _info);
 
 		DisplayedTransactionSummary = summary;
 	}
@@ -272,7 +272,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		return true;
 	}
 
-	private async Task<BuildTransactionResult?> BuildTransactionAsync()
+	private async Task<UnsignedTransactionResult?> BuildTransactionAsync()
 	{
 		if (!await InitialiseTransactionAsync())
 		{
@@ -283,7 +283,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		{
 			IsBusy = true;
 
-			return await Task.Run(() => TransactionHelpers.BuildTransaction(_wallet, _info, tryToSign: false));
+			return await Task.Run(() => TransactionHelpers.BuildTransaction(_wallet, _info));
 		}
 		catch (Exception ex) when (ex is NotEnoughFundsException or TransactionFeeOverpaymentException || (ex is InvalidTxException itx && itx.Errors.OfType<FeeTooHighPolicyError>().Any()))
 		{
@@ -363,7 +363,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 			.DoAsync(
 				async x =>
 				{
-					if (x?.Transaction is { } transaction)
+					if (x?.UnsignedTransaction is { } transaction)
 					{
 						UpdateTransaction(PreviewTransactionSummary, transaction);
 						await PrivacySuggestions.UpdatePreviewWarningsAsync(_info, transaction, _cancellationTokenSource.Token);
@@ -432,19 +432,20 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 	{
 		try
 		{
-			var transaction = await Task.Run(() => TransactionHelpers.BuildTransaction(_wallet, _info));
-			var transactionAuthorizationInfo = new TransactionAuthorizationInfo(transaction);
+			var unsignedResult = await Task.Run(() => TransactionHelpers.BuildTransaction(_wallet, _info));
+			var transactionAuthorizationInfo = new TransactionAuthorizationInfo(unsignedResult);
 			var authResult = await AuthorizeAsync(transactionAuthorizationInfo);
 			if (authResult)
 			{
 				IsBusy = true;
 
-				var finalTransaction =
-					await GetFinalTransactionAsync(transactionAuthorizationInfo.Transaction, _info);
-				await SendTransactionAsync(finalTransaction);
-				_wallet.UpdateUsedHdPubKeysLabels(transaction.HdPubKeysWithNewLabels);
+				var signedResult = transactionAuthorizationInfo.SignedResult
+					?? throw new InvalidOperationException("Transaction was not signed during authorization.");
+
+				await SendTransactionAsync(signedResult.Transaction);
+				_wallet.UpdateUsedHdPubKeysLabels(unsignedResult.HdPubKeysWithNewLabels);
 				_cancellationTokenSource.Cancel();
-				Navigate().To().SendSuccess(finalTransaction);
+				Navigate().To().SendSuccess(signedResult.Transaction);
 			}
 		}
 		catch (Exception ex)
@@ -463,13 +464,23 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 
 	private async Task<bool> AuthorizeAsync(TransactionAuthorizationInfo transactionAuthorizationInfo)
 	{
-		if (!_walletModel.IsHardwareWallet && !_walletModel.Auth.HasPassword) // Do not show authentication dialog when password is empty
+		// For software wallets without password, sign directly without dialog
+		if (!_walletModel.IsHardwareWallet && !_walletModel.Auth.HasPassword)
 		{
+			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
 			return true;
 		}
 
 		var authDialog = AuthorizationHelpers.GetAuthorizationDialog(UiContext, _walletModel, transactionAuthorizationInfo);
 		var authDialogResult = await NavigateDialogAsync(authDialog, authDialog.DefaultTarget, NavigationMode.Clear);
+
+		// For software wallets with password, sign after successful password verification
+		if (authDialogResult.Result && !_walletModel.IsHardwareWallet)
+		{
+			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
+		}
 
 		return authDialogResult.Result;
 	}
@@ -477,25 +488,6 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 	private async Task SendTransactionAsync(SmartTransaction transaction)
 	{
 		await UiContext.Services.SendTransactionAsync(transaction);
-	}
-
-	private async Task<SmartTransaction> GetFinalTransactionAsync(SmartTransaction transaction, TransactionInfo transactionInfo)
-	{
-		if (transactionInfo.PayJoinClient is { })
-		{
-			try
-			{
-				var payJoinTransaction = await Task.Run(() =>
-					TransactionHelpers.BuildTransaction(_wallet, transactionInfo, isPayJoin: true));
-				return payJoinTransaction.Transaction;
-			}
-			catch (Exception ex)
-			{
-				Logger.LogError(ex);
-			}
-		}
-
-		return transaction;
 	}
 
 	private void AddToUndoHistory()
@@ -507,7 +499,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		}
 	}
 
-	private async Task CheckChangePocketAvailableAsync(BuildTransactionResult transaction)
+	private async Task CheckChangePocketAvailableAsync(UnsignedTransactionResult unsignedTransaction)
 	{
 		if (!_info.IsSelectedCoinModificationEnabled)
 		{
@@ -517,7 +509,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 
 		var cjManager = UiContext.Services.GetHostedService<CoinJoinManager>();
 
-		var usedCoins = transaction.SpentCoins;
+		var usedCoins = unsignedTransaction.SpentCoins;
 		var pockets = _sendFlow.GetPockets();
 		var labelSelection = new LabelSelectionViewModel(UiContext, _wallet.KeyManager, _wallet.Password, _info, isSilent: true);
 		await labelSelection.ResetAsync(pockets, coinsToExclude: cjManager?.CoinsInCriticalPhase[_wallet.WalletId].ToList() ?? []);
@@ -543,7 +535,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 					break;
 				}
 
-			case ChangeAvoidanceSuggestion { Transaction: { } txn }:
+			case ChangeAvoidanceSuggestion { UnsignedTransaction: { } txn }:
 				_info.ChangelessCoins = txn.SpentCoins;
 				break;
 
@@ -576,7 +568,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 				}
 		}
 
-		if (suggestion.Transaction is { } transaction)
+		if (suggestion.UnsignedTransaction is { } transaction)
 		{
 			UpdateTransaction(CurrentTransactionSummary, transaction);
 		}

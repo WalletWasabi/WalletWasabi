@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using WalletWasabi.Services.Terminate;
 
@@ -30,12 +31,16 @@ public class JsonRpcServer : BackgroundService
 
 	public override async Task StartAsync(CancellationToken cancellationToken)
 	{
+		Logger.LogDebug("Starting JSON RPC server…");
+
 		_listener.Start();
 		await base.StartAsync(cancellationToken).ConfigureAwait(false);
 	}
 
 	public override async Task StopAsync(CancellationToken cancellationToken)
 	{
+		Logger.LogDebug("Stopping JSON RPC server…");
+
 		await base.StopAsync(cancellationToken).ConfigureAwait(false);
 
 		// HttpListener is disposable but the dispose method is not public.
@@ -45,6 +50,8 @@ public class JsonRpcServer : BackgroundService
 
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
+		Logger.LogDebug("JSON RPC server was started.");
+
 		bool stopRpcRequestReceived = false;
 
 		while (!stoppingToken.IsCancellationRequested)
@@ -57,11 +64,13 @@ public class JsonRpcServer : BackgroundService
 
 				if (request.HttpMethod == "POST")
 				{
-					using var reader = new StreamReader(request.InputStream);
-					string body = await reader.ReadToEndAsync(stoppingToken).ConfigureAwait(false);
-
+					// Credentials are checked before the body is read, so an unauthenticated client cannot make the server buffer it.
 					if (IsAuthorized(context))
 					{
+						using var reader = new StreamReader(request.InputStream);
+						string body = await reader.ReadToEndAsync(stoppingToken).ConfigureAwait(false);
+						Logger.LogTrace($"Received JSON RPC request ({body.Length} bytes).");
+
 						var path = request.Url?.LocalPath ?? string.Empty;
 						string jsonResponse = string.Empty;
 
@@ -126,6 +135,8 @@ public class JsonRpcServer : BackgroundService
 			}
 		}
 
+		Logger.LogDebug("JSON RPC server stopped.");
+
 		if (stopRpcRequestReceived)
 		{
 			Logger.LogDebug($"User sent '{IJsonRpcService.StopRpcCommand}' command. Terminating application.");
@@ -133,18 +144,20 @@ public class JsonRpcServer : BackgroundService
 		}
 	}
 
-	private bool IsAuthorized(HttpListenerContext context)
+	private bool IsAuthorized(HttpListenerContext context) =>
+		context.User?.Identity is HttpListenerBasicIdentity identity
+		&& CredentialsMatch(identity.Name, identity.Password, _config.JsonRpcUser, _config.JsonRpcPassword);
+
+	/// <summary>Compares SHA-256 digests in fixed time, so neither the content nor the length of a credential leaks through timing.</summary>
+	internal static bool CredentialsMatch(string? user, string? password, string? expectedUser, string? expectedPassword)
 	{
-		var user = context.User;
-		if (user is null)
-		{
-			return false;
-		}
+		// Single & on purpose: both comparisons always run.
+		return Matches(user, expectedUser) & Matches(password, expectedPassword);
 
-		var identity = (HttpListenerBasicIdentity?)user.Identity;
-		return CheckValidCredentials(identity);
+		// An empty expected value never matches: otherwise the well-known "Authorization: Basic Og==" (":") would authenticate.
+		static bool Matches(string? actual, string? expected) =>
+			!string.IsNullOrEmpty(expected) & CryptographicOperations.FixedTimeEquals(
+				SHA256.HashData(Encoding.UTF8.GetBytes(actual ?? "")),
+				SHA256.HashData(Encoding.UTF8.GetBytes(expected ?? "")));
 	}
-
-	private bool CheckValidCredentials(HttpListenerBasicIdentity? identity) =>
-		identity is not null && identity.Name == _config.JsonRpcUser && identity.Password == _config.JsonRpcPassword;
 }

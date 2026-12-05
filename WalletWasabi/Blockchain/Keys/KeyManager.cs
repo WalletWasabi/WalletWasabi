@@ -13,7 +13,7 @@ using WalletWasabi.CoinJoinProfiles;
 using WalletWasabi.Io;
 using WalletWasabi.Models;
 using WalletWasabi.Serialization;
-using WalletWasabi.WabiSabi.Client;
+using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.Wallets.SilentPayment;
 using WalletWasabi.Wallets.Slip39;
 using Decode = WalletWasabi.Serialization.Decode;
@@ -82,6 +82,10 @@ public class KeyManager
 
 		ToFile();
 	}
+
+	/// <remarks>Note that <see cref="GetNextReceiveKey(HdPubKeyGenerator)"/> can increase the minimum gap limit value.</remarks>
+	private int GetEffectiveMinGapLimit() =>
+		Math.Max(MinGapLimit, Math.Max(SegwitExternalKeyGenerator.MinGapLimit, TaprootExternalKeyGenerator?.MinGapLimit ?? 0));
 
 	public static KeyPath GetAccountKeyPath(Network network, ScriptPubKeyType scriptPubKeyType) =>
 		GetAccountKeyPath(network, new KeyPurpose.LoudPaymentKey(scriptPubKeyType));
@@ -171,7 +175,7 @@ public class KeyManager
 
 	public List<OutPoint> ExcludedCoinsFromCoinJoin { get; private set; } = new();
 
-	public Dictionary<uint256, CoinjoinCosts> CoinjoinCosts { get; private set; } = new();
+	private Dictionary<uint256, CoinjoinCosts> CoinjoinCosts { get; init; } = new();
 
 	public string? FilePath { get; private set; }
 
@@ -342,15 +346,15 @@ public class KeyManager
 				KeyPurpose.SilentPaymentKey.ScanKey => (_silentPaymentScanKeyGenerator, g => _silentPaymentScanKeyGenerator = g),
 				KeyPurpose.SilentPaymentKey.SpendKey => (_silentPaymentSpendKeyGenerator, g => _silentPaymentSpendKeyGenerator = g),
 				KeyPurpose.LoudPaymentKey(var scriptPubKeyType) => throw new NotSupportedException($"Script type '{scriptPubKeyType}' is not supported."),
-				_ => throw new NotSupportedException($"Key purpose is unknown.")
+				_ => throw new NotSupportedException("Key purpose is unknown.")
 			};
 
-			if (generator is not { } nonNullKeyGenerator)
+			if (generator is null)
 			{
 				throw new NotSupportedException("Taproot is not supported in this wallet.");
 			}
 
-			var (newKey, newlyGeneratedKeySet, newHdPubKeyGenerator) = GetNextReceiveKey(nonNullKeyGenerator);
+			var (newKey, newlyGeneratedKeySet, newHdPubKeyGenerator) = GetNextReceiveKey(generator);
 			generatorSetter(newHdPubKeyGenerator);
 			_hdPubKeyCache.AddRangeKeys(newlyGeneratedKeySet);
 			newKey.SetLabel(labels);
@@ -462,8 +466,6 @@ public class KeyManager
 		{
 			throw new SecurityException("This is a watch-only wallet.");
 		}
-
-		password ??= "";
 
 		var passwordHash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(password));
 
@@ -722,10 +724,21 @@ public class KeyManager
 		ToFile();
 	}
 
+	public CoinjoinCosts? GetCoinjoinCosts(uint256 transactionId)
+	{
+		lock (_criticalStateLock)
+		{
+			return CoinjoinCosts.GetValueOrDefault(transactionId);
+		}
+	}
+
 	public void AddCoinjoinCosts(uint256 transactionId, CoinjoinCosts coinjoinCosts)
 	{
-		CoinjoinCosts[transactionId] = coinjoinCosts;
-		ToFile();
+		lock (_criticalStateLock)
+		{
+			CoinjoinCosts[transactionId] = coinjoinCosts;
+			ToFileNoLock();
+		}
 	}
 
 	private static JsonNode EncodeKeyManagerNoLock(KeyManager keyManager) =>
@@ -737,7 +750,7 @@ public class KeyManager
 			("TaprootExtPubKey", Encode.Optional(keyManager.TaprootExtPubKey, Encode.ExtPubKey)),
 			("SilentPaymentScanExtPubKey", Encode.Optional(keyManager.SilentPaymentScanExtPubKey, Encode.ExtPubKey)),
 			("SilentPaymentSpendExtPubKey", Encode.Optional(keyManager.SilentPaymentSpendExtPubKey, Encode.ExtPubKey)),
-			("MinGapLimit", Encode.Int(keyManager.MinGapLimit)),
+			("MinGapLimit", Encode.Int(keyManager.GetEffectiveMinGapLimit())),
 			("AccountKeyPath", Encode.KeyPath(keyManager.SegwitAccountKeyPath)),
 			("TaprootAccountKeyPath", Encode.KeyPath(keyManager.TaprootAccountKeyPath)),
 			("BlockchainState", Encode.BlockchainState(keyManager._blockchainState)),

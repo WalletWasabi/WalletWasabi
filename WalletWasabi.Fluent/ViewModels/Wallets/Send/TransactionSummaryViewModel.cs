@@ -15,7 +15,7 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 {
 	private readonly IWalletModel _wallet;
 	private readonly TransactionInfo _info;
-	private BuildTransactionResult? _transaction;
+	private UnsignedTransactionResult? _transaction;
 	[AutoNotify] private bool _transactionHasChange;
 	[AutoNotify] private TimeSpan? _confirmationTime;
 	[AutoNotify] private string _feeText = "";
@@ -26,11 +26,11 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 	[AutoNotify] private Amount? _fee;
 	[AutoNotify] private Amount? _amount;
 	[AutoNotify] private FeeRate? _feeRate;
-	[AutoNotify] private double? _amountDiff;
-	[AutoNotify] private double? _feeDiff;
+	[AutoNotify] private decimal? _amountDiff;
+	[AutoNotify] private decimal? _feeDiff;
 	[AutoNotify] private InputsCoinListViewModel? _inputList;
 	[AutoNotify] private OutputsCoinListViewModel? _outputList;
-	[AutoNotify] private IReadOnlyList<RecipientSummaryViewModel> _recipients = Array.Empty<RecipientSummaryViewModel>();
+	[AutoNotify] private IReadOnlyList<RecipientSummaryViewModel> _recipients = [];
 
 	public TransactionSummaryViewModel(UiContext uiContext, TransactionPreviewViewModel parent, IWalletModel wallet, TransactionInfo info, bool isPreview = false) : base(uiContext)
 	{
@@ -40,8 +40,6 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 		IsPreview = isPreview;
 		IsPayToMany = info.IsPayToMany;
 		AddressText = info.Destination.ToString(_wallet.Network);
-		PayJoinUrl = info.PayJoinClient?.PaymentUrl.AbsoluteUri;
-		IsPayJoin = PayJoinUrl is not null;
 	}
 
 	public TransactionPreviewViewModel Parent { get; }
@@ -50,15 +48,11 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 
 	public string AddressText { get; }
 
-	public string? PayJoinUrl { get; }
-
-	public bool IsPayJoin { get; }
-
 	public bool IsPayToMany { get; }
 
-	public void UpdateTransaction(BuildTransactionResult transactionResult, TransactionInfo info)
+	public void UpdateTransaction(UnsignedTransactionResult unsignedTransactionResult, TransactionInfo info)
 	{
-		_transaction = transactionResult;
+		_transaction = unsignedTransactionResult;
 
 		ConfirmationTime = _wallet.Transactions.TryEstimateConfirmationTime(info);
 
@@ -104,16 +98,16 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 
 		InputList = new InputsCoinListViewModel(
 			UiContext,
-			transactionResult.Transaction.WalletInputs,
+			unsignedTransactionResult.Transaction.WalletInputs,
 			_wallet.Network,
-			transactionResult.Transaction.WalletInputs.Count + transactionResult.Transaction.ForeignInputs.Count,
+			unsignedTransactionResult.Transaction.WalletInputs.Count + unsignedTransactionResult.Transaction.ForeignInputs.Count,
 			Parent.CurrentTransactionSummary.InputList?.TreeDataGridSource.Items.First().IsExpanded,
 			!IsPreview ? null : Parent.CurrentTransactionSummary.InputList?.TreeDataGridSource.Items.First().Children.Count);
 
 		OutputList = new OutputsCoinListViewModel(
 			UiContext,
-			transactionResult.Transaction.WalletOutputs.Select(x => x.TxOut).ToList(),
-			transactionResult.Transaction.ForeignOutputs.Select(x => x.TxOut).ToList(),
+			unsignedTransactionResult.Transaction.WalletOutputs.Select(x => x.TxOut).ToList(),
+			unsignedTransactionResult.Transaction.ForeignOutputs.Select(x => x.TxOut).ToList(),
 			_wallet.Network,
 			destinationScripts,
 			Parent.CurrentTransactionSummary.OutputList?.TreeDataGridSource.Items.First().IsExpanded,
@@ -126,7 +120,7 @@ public partial class TransactionSummaryViewModel : ViewModelBase
 		FeeDiff = DiffOrNull(Fee, Parent.CurrentTransactionSummary.Fee);
 	}
 
-	private static double? DiffOrNull(Amount? current, Amount? previous)
+	private static decimal? DiffOrNull(Amount? current, Amount? previous)
 	{
 		if (current is null || previous is null)
 		{

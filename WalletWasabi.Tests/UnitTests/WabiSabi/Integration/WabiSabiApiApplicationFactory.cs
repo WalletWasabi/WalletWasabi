@@ -21,9 +21,9 @@ using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Coordinator;
 using WalletWasabi.WabiSabi.Coordinator.DoSPrevention;
 using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Coordinator.Statistics;
 using WalletWasabi.Tests.UnitTests.Mocks;
 using WalletWasabi.Coordinator.WabiSabi;
+using WalletWasabi.Extensions;
 
 namespace WalletWasabi.Tests.UnitTests.WabiSabi.Integration;
 
@@ -54,8 +54,7 @@ public class WabiSabiApiApplicationFactory<TStartup> : WebApplicationFactory<TSt
 		// will be called after the `ConfigureServices` from the Startup
 		builder.ConfigureTestServices(services =>
 		{
-			services.AddHostedService<BackgroundServiceStarter<Arena>>();
-			services.AddSingleton<Arena>();
+			services.AddBackgroundService<Arena>();
 			services.AddSingleton(_ => Network.RegTest);
 			services.AddSingleton<IRPCClient>(_ => BitcoinFactory.GetMockMinimalRpc());
 			services.AddSingleton<Prison>(_ => WabiSabiFactory.CreatePrison());
@@ -63,14 +62,19 @@ public class WabiSabiApiApplicationFactory<TStartup> : WebApplicationFactory<TSt
 			services.AddSingleton<RoundParametersFactory>(s =>
 			{
 				var config = s.GetRequiredService<WabiSabiConfig>();
-				return (feeRate, maxSuggestedAmount, minInputCountByRound) => RoundParameters.Create(config, feeRate, maxSuggestedAmount);
+				return (feeRate, minInputCountByRound) => RoundParameters.Create(config, feeRate, minInputCountByRound);
 			});
 			services.AddSingleton(typeof(TimeSpan), _ => TimeSpan.FromSeconds(2));
-			services.AddSingleton(s => new CoinJoinScriptStore());
 			services.AddSingleton(s => FeeRateProviders.RpcAsync(s.GetRequiredService<IRPCClient>()));
 			services.AddHttpClient();
 		});
-		builder.ConfigureLogging(o => o.SetMinimumLevel(LogLevel.Warning));
+		builder.ConfigureLogging(o =>
+		{
+			o.SetMinimumLevel(LogLevel.Warning);
+			// Suppress warnings about request body size limits - TestServer doesn't support IHttpRequestBodySizeFeature
+			o.AddFilter("Microsoft.AspNetCore.Mvc.Filters.RequestSizeLimitFilter", LogLevel.None);
+			o.AddFilter("Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware", LogLevel.None);
+		});
 	}
 
 	public Task<ArenaClient> CreateArenaClientAsync(HttpClient httpClient) =>
@@ -79,10 +83,12 @@ public class WabiSabiApiApplicationFactory<TStartup> : WebApplicationFactory<TSt
 	public async Task<ArenaClient> CreateArenaClientAsync(WabiSabiHttpApiClient wabiSabiHttpApiClient)
 	{
 		using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+
 		RoundState? round;
 		do
 		{
-			var rounds = (await wabiSabiHttpApiClient.GetStatusAsync(RoundStateRequest.Empty, timeout.Token)).RoundStates;
+			var roundStateResponse = await wabiSabiHttpApiClient.GetStatusAsync(RoundStateRequest.Empty, timeout.Token);
+			var rounds = roundStateResponse.RoundStates;
 			round = rounds.FirstOrDefault(x => x.CoinjoinState is ConstructionState);
 			if (round is null)
 			{

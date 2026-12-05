@@ -15,7 +15,6 @@ using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Crypto;
 using WalletWasabi.Crypto.Randomness;
 using WalletWasabi.Helpers;
-using WalletWasabi.Tests.UnitTests.WabiSabi;
 using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.WabiSabi.Client.RoundStateAwaiters;
 using WalletWasabi.WabiSabi.Models;
@@ -73,10 +72,16 @@ public static class WabiSabiFactory
 	}
 
 	public static RoundParameters CreateRoundParameters(WabiSabiConfig cfg) =>
-		RoundParameters.Create(
-			cfg,
-			new FeeRate(100m),
-			Money.Coins(Constants.MaximumNumberOfBitcoins));
+		RoundParameters.Create(cfg, new FeeRate(100m));
+
+	public static UtxoSelectionParameters CreateUtxoSelectionParameters() =>
+		UtxoSelectionParameters.FromRoundParameters(
+			CreateRoundParameters(new()
+			{
+				MinRegistrableAmount = Money.Coins(0.0001m),
+				MaxRegistrableAmount = Money.Coins(430)
+			}),
+			[ScriptType.P2WPKH, ScriptType.Taproot]);
 
 	public static Round CreateRound(RoundParameters parameters) =>
 		new(parameters, InsecureRandom.Instance);
@@ -288,10 +293,7 @@ public static class WabiSabiFactory
 
 	public static BlameRound CreateBlameRound(Round round, WabiSabiConfig cfg)
 	{
-		var roundParameters = RoundParameters.Create(
-				cfg,
-				round.Parameters.MiningFeeRate,
-				round.Parameters.MaxSuggestedAmount) with
+		var roundParameters = RoundParameters.Create(cfg, round.Parameters.MiningFeeRate) with
 		{
 			MinInputCountByRound = cfg.MinInputCountByBlameRound
 		};
@@ -305,12 +307,22 @@ public static class WabiSabiFactory
 
 	public static (IKeyChain, SmartCoin, SmartCoin) CreateCoinKeyPairs(KeyManager? keyManager = null)
 	{
+		var (keyChain, coins) = CreateCoinKeyPairs(2, keyManager);
+		return (keyChain, coins[0], coins[1]);
+	}
+
+	public static (IKeyChain, SmartCoin[]) CreateCoinKeyPairs(int number, KeyManager? keyManager = null)
+	{
 		var km = keyManager ?? ServiceFactory.CreateKeyManager("");
 		var keyChain = new KeyChain(km, "");
 
-		var smartCoin1 = BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Coins(1m));
-		var smartCoin2 = BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Coins(2m));
-		return (keyChain, smartCoin1, smartCoin2);
+		var result = new SmartCoin[number];
+		for (int i = 0; i < result.Length; i++)
+		{
+			result[i] = BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Coins(i + 1));
+		}
+
+		return (keyChain, result);
 	}
 
 	public static CoinJoinClient CreateTestCoinJoinClient(
@@ -340,7 +352,7 @@ public static class WabiSabiFactory
 			keyChain,
 			outputProvider,
 			roundStateProvider,
-			coinSelector,
+			coinSelector.SelectCoinsForRound,
 			new CoinJoinConfiguration("CoinJoinCoordinatorIdentifier", 150.0m, 1, AllowSoloCoinjoining: true),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider(),
@@ -350,10 +362,9 @@ public static class WabiSabiFactory
 	}
 
 	public static RoundParametersFactory CreateRoundParametersFactory(WabiSabiConfig cfg, int maxVsizeAllocationPerAlice) =>
-		(rate, maxSuggestedAmount, minInputCountByRound) => CreateRoundParameters(cfg) with
+		(rate, minInputCountByRound) => CreateRoundParameters(cfg) with
 		{
 			MinInputCountByRound = minInputCountByRound ?? cfg.MinInputCountByRound,
-			MaxSuggestedAmount = maxSuggestedAmount,
 			MaxVsizeAllocationPerAlice = maxVsizeAllocationPerAlice
 		};
 
@@ -376,7 +387,6 @@ public static class WabiSabiFactory
 		{
 			MaxInputCountByRound = 2,
 			MinInputCountByRoundMultiplier = 0.5,
-			MaxSuggestedAmountBase = Money.Satoshis(ProtocolConstants.MaxAmountPerAlice),
 
 			DoSSeverity = Money.Coins(1.0m),
 			DoSMinTimeForFailedToVerify = TimeSpan.FromDays(30),
@@ -395,7 +405,7 @@ public class TestableCoinJoinClient(
 	IKeyChain keyChain,
 	OutputProvider outputProvider,
 	RoundStateProvider roundStatusProvider,
-	CoinJoinCoinSelector coinJoinCoinSelector,
+	CoinSelector coinSelector,
 	CoinJoinConfiguration coinJoinConfiguration,
 	InputVerifier inputVerifier,
 	LiquidityClueProvider liquidityClueProvider,
@@ -404,7 +414,7 @@ public class TestableCoinJoinClient(
 		keyChain,
 		outputProvider,
 		roundStatusProvider,
-		coinJoinCoinSelector,
+		coinSelector,
 		coinJoinConfiguration,
 		inputVerifier,
 		liquidityClueProvider,

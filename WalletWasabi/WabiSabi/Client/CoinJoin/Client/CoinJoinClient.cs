@@ -1,4 +1,5 @@
 using WalletWasabi.Crypto.Randomness;
+using WalletWasabi.Helpers;
 using WalletWasabi.Exceptions;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Manager;
 using WalletWasabi.WabiSabi.Client.CoinJoinProgressEvents;
@@ -26,9 +27,9 @@ public class CoinJoinClient
 		IKeyChain keyChain,
 		OutputProvider outputProvider,
 		RoundStateProvider roundStatusProvider,
-		CoinJoinCoinSelector coinJoinCoinSelector,
+		CoinSelector coinSelector,
 		CoinJoinConfiguration coinJoinConfiguration,
-		InputVerifier verifyInputsExistance,
+		InputVerifier verifyInputsExistence,
 		LiquidityClueProvider liquidityClueProvider,
 		TimeSpan doNotRegisterInLastMinuteTimeLimit = default,
 		int minAnonScoreForPayments = 0)
@@ -39,8 +40,8 @@ public class CoinJoinClient
 		_roundStatusProvider = roundStatusProvider;
 		_liquidityClueProvider = liquidityClueProvider;
 		_coinJoinConfiguration = coinJoinConfiguration;
-		_verifyInputsExistance = verifyInputsExistance;
-		_coinJoinCoinSelector = coinJoinCoinSelector;
+		_verifyInputsExistence = verifyInputsExistence;
+		_coinSelector = coinSelector;
 		_secureRandom = SecureRandom.Instance;
 		_doNotRegisterInLastMinuteTimeLimit = doNotRegisterInLastMinuteTimeLimit;
 		_minAnonScoreForPayments = minAnonScoreForPayments;
@@ -57,8 +58,8 @@ public class CoinJoinClient
 	private readonly RoundStateProvider _roundStatusProvider;
 	private readonly LiquidityClueProvider _liquidityClueProvider;
 	private readonly CoinJoinConfiguration _coinJoinConfiguration;
-	private readonly InputVerifier _verifyInputsExistance;
-	private readonly CoinJoinCoinSelector _coinJoinCoinSelector;
+	private readonly InputVerifier _verifyInputsExistence;
+	private readonly CoinSelector _coinSelector;
 	private readonly TimeSpan _doNotRegisterInLastMinuteTimeLimit;
 	private readonly int _minAnonScoreForPayments;
 	private readonly TimeSpan _maxWaitingTimeForRound = TimeSpan.FromMinutes(10);
@@ -113,8 +114,9 @@ public class CoinJoinClient
 
 		if (roundState.CoinjoinState.Parameters.MiningFeeRate.SatoshiPerByte > _coinJoinConfiguration.MaxCoinJoinMiningFeeRate)
 		{
-			throw new InvalidOperationException($"Blame Round ({roundState.Id}): Abandoning: " +
-												$"the mining fee rate for the round was {roundState.CoinjoinState.Parameters.MiningFeeRate.SatoshiPerByte} sat/vb but maximum allowed is {_coinJoinConfiguration.MaxCoinJoinMiningFeeRate}.");
+			var miningFeeRate = roundState.CoinjoinState.Parameters.MiningFeeRate.SatoshiPerByte;
+			var maxFeeRate = _coinJoinConfiguration.MaxCoinJoinMiningFeeRate;
+			throw new InvalidOperationException($"Blame Round ({roundState.Id}): Abandoning: the mining fee rate for the round was {miningFeeRate} sat/vB but maximum allowed is {maxFeeRate}.");
 		}
 
 		return roundState;
@@ -125,7 +127,7 @@ public class CoinJoinClient
 		RoundState? currentRoundState;
 		uint256 excludeRound = uint256.Zero;
 		ImmutableList<SmartCoin> myCoins;
-		IEnumerable<SmartCoin> coinCandidates;
+		SmartCoin[] coinCandidates;
 
 		do
 		{
@@ -151,12 +153,12 @@ public class CoinJoinClient
 				}
 			}
 
-			coinCandidates = coinCandidatesFunc();
+			coinCandidates = coinCandidatesFunc().ToArray();
 
-			var liquidityClue = _liquidityClueProvider.GetLiquidityClue(roundParameters.MaxSuggestedAmount);
-			var utxoSelectionParameters = UtxoSelectionParameters.FromRoundParameters(roundParameters, _outputProvider.DestinationProvider.SupportedScriptTypes.ToArray());
+			var liquidityClue = _liquidityClueProvider.GetLiquidityClue(roundParameters.MaxAmountCredentialValue);
+			var utxoSelectionParameters = UtxoSelectionParameters.FromRoundParameters(roundParameters, _outputProvider.DestinationProvider.SupportedScriptTypes);
 
-			myCoins = _coinJoinCoinSelector.SelectCoinsForRound(coinCandidates, utxoSelectionParameters, liquidityClue);
+			myCoins = _coinSelector(coinCandidates, utxoSelectionParameters, liquidityClue);
 
 			if (!roundParameters.AllowedInputTypes.Contains(ScriptType.P2WPKH) || !roundParameters.AllowedOutputTypes.Contains(ScriptType.P2WPKH))
 			{
@@ -174,21 +176,13 @@ public class CoinJoinClient
 				continue;
 			}
 
-			if (roundParameters.MaxSuggestedAmount != default && myCoins.Any(c => c.Amount > roundParameters.MaxSuggestedAmount))
-			{
-				excludeRound = currentRoundState.Id;
-				Logger.LogInfo(FormatLog($"Skipping the round for more optimal mixing. Max suggested amount is '{roundParameters.MaxSuggestedAmount}' BTC, biggest coin amount is: '{myCoins.Select(c => c.Amount).Max()}' BTC.", currentRoundState));
-
-				continue;
-			}
-
 			break;
 		}
 		while (!cancellationToken.IsCancellationRequested);
 
 		if (myCoins.IsEmpty)
 		{
-			throw new CoinJoinClientException(CoinjoinError.NoCoinsEligibleToMix, $"Stopped looking for a suitable round. No coin was selected from '{coinCandidates.Count()}' number of coins, total amount of coins were: {Money.Satoshis(coinCandidates.Sum(c => c.Amount))} BTC.");
+			throw new CoinJoinClientException(CoinjoinError.NoCoinsEligibleToMix, $"Stopped looking for a suitable round. No coin was selected from '{coinCandidates.Length}' number of coins, total amount of coins were: {Money.Satoshis(coinCandidates.Sum(c => c.Amount))} BTC.");
 		}
 
 		IRoundRestrictions roundRestrictions = UnrestrictedRound.Instance;
@@ -211,7 +205,7 @@ public class CoinJoinClient
 				case DisruptedCoinJoinResult info:
 					// Only use successfully registered coins in the blame round.
 					myCoins = info.MySignedCoins;
-					roundRestrictions = new BlameRoundRestrictions(info.AllRoundCoins, info.MaxSuggestedAmount);
+					roundRestrictions = new BlameRoundRestrictions(info.AllRoundCoins);
 
 					Logger.LogInfo(FormatLog("Waiting for the blame round.", currentRoundState));
 					currentRoundState = await WaitForBlameRoundAsync(currentRoundState.Id, cancellationToken).ConfigureAwait(false);
@@ -231,7 +225,7 @@ public class CoinJoinClient
 		throw new InvalidOperationException("Blame rounds were not successful.");
 	}
 
-	public async Task<CoinJoinResult> StartRoundAsync(IEnumerable<SmartCoin> mySmartCoins, IRoundRestrictions roundRestrictions, RoundState roundState, CancellationToken cancellationToken)
+	public async Task<CoinJoinResult> StartRoundAsync(ImmutableList<SmartCoin> mySmartCoins, IRoundRestrictions roundRestrictions, RoundState roundState, CancellationToken cancellationToken)
 	{
 		var roundId = roundState.Id;
 
@@ -255,8 +249,7 @@ public class CoinJoinClient
 			Transaction? unsignedCoinJoin = null;
 			try
 			{
-				using CancellationTokenSource cancelOrRoundEndedCts =
-					CancellationTokenSource.CreateLinkedTokenSource(roundEndedCts.Token, cancellationToken);
+				using CancellationTokenSource cancelOrRoundEndedCts = CancellationTokenSource.CreateLinkedTokenSource(roundEndedCts.Token, cancellationToken);
 				(myAliceClientsThatSigned, outputTxOuts, unsignedCoinJoin) = await ProceedWithRoundAsync(roundState, mySmartCoins, roundRestrictions, cancelOrRoundEndedCts.Token)
 						.ConfigureAwait(false);
 			}
@@ -271,6 +264,10 @@ public class CoinJoinClient
 			catch (UnexpectedRoundPhaseException ex) when (ex.Actual == Phase.Ended)
 			{
 				// Do nothing - if the actual state of the round is Ended we let the execution continue.
+			}
+			catch (WabiSabiProtocolException ex) when (ex.ExceptionData is WrongPhaseExceptionData { CurrentPhase: Phase.Ended })
+			{
+				// Same as above, the coordinator told us the round ended before our round status did.
 			}
 
 			var mySignedCoins = myAliceClientsThatSigned.Select(a => a.SmartCoin).ToImmutableList();
@@ -328,7 +325,6 @@ public class CoinJoinClient
 				EndRoundState.NotAllAlicesSign => new DisruptedCoinJoinResult(
 					mySignedCoins,
 					roundState.CoinjoinState.Inputs.ToImmutableArray(),
-					roundState.CoinjoinState.Parameters.MaxSuggestedAmount,
 					roundState.CoinjoinState.Parameters.MiningFeeRate),
 				_ => new FailedCoinJoinResult()
 			};
@@ -354,7 +350,7 @@ public class CoinJoinClient
 
 	private async Task<(ImmutableArray<AliceClient> aliceClientsThatSigned, TxOut[] OutputTxOuts, Transaction UnsignedCoinJoin)> ProceedWithRoundAsync(
 		RoundState roundState,
-		IEnumerable<SmartCoin> smartCoins,
+		ImmutableList<SmartCoin> smartCoins,
 		IRoundRestrictions roundRestrictions,
 		CancellationToken cancellationToken)
 	{
@@ -366,7 +362,8 @@ public class CoinJoinClient
 			registeredAliceClients = await ProceedWithInputRegAndConfirmAsync(smartCoins, roundState, cancellationToken).ConfigureAwait(false);
 			if (!registeredAliceClients.Any())
 			{
-				throw new CoinJoinClientException(CoinjoinError.CoinsRejected, $"The coordinator rejected all {smartCoins.Count()} inputs.");
+				var error = smartCoins.Any(coin => coin.IsBanned) ? CoinjoinError.CoinsRejected : CoinjoinError.UserWasntInRound;
+				throw new CoinJoinClientException(error, $"None of the {smartCoins.Count} inputs could be registered.");
 			}
 
 			Logger.LogInfo(FormatLog($"Successfully registered {registeredAliceClients.Length} inputs.", roundState));
@@ -379,7 +376,7 @@ public class CoinJoinClient
 
 			LogCoinJoinSummary(registeredAliceClients, outputTxOuts, roundState);
 
-			_liquidityClueProvider.UpdateLiquidityClue(roundState.CoinjoinState.Parameters.MaxSuggestedAmount, unsignedCoinJoin, outputTxOuts);
+			_liquidityClueProvider.UpdateLiquidityClue(roundState.CoinjoinState.Parameters.MaxAmountCredentialValue, unsignedCoinJoin, outputTxOuts);
 
 			return (aliceClientsThatSigned, outputTxOuts, unsignedCoinJoin);
 		}
@@ -397,7 +394,7 @@ public class CoinJoinClient
 		}
 	}
 
-	private async Task<ImmutableArray<AliceClient>> CreateRegisterAndConfirmCoinsAsync(IEnumerable<SmartCoin> smartCoins, RoundState roundState, CancellationToken cancel)
+	private async Task<ImmutableArray<AliceClient>> CreateRegisterAndConfirmCoinsAsync(ImmutableList<SmartCoin> smartCoins, RoundState roundState, CancellationToken cancellationToken)
 	{
 		int eventInvokedAlready = 0;
 
@@ -412,9 +409,9 @@ public class CoinJoinClient
 		using CancellationTokenSource confirmationsCts = new();
 
 		using CancellationTokenSource linkedUnregisterCts = CancellationTokenSource.CreateLinkedTokenSource(strictInputRegTimeoutCts.Token, registrationsCts.Token);
-		using CancellationTokenSource linkedRegistrationsCts = CancellationTokenSource.CreateLinkedTokenSource(inputRegTimeoutCts.Token, registrationsCts.Token, cancel);
-		using CancellationTokenSource linkedConfirmationsCts = CancellationTokenSource.CreateLinkedTokenSource(connConfTimeoutCts.Token, confirmationsCts.Token, cancel);
-		using CancellationTokenSource timeoutAndGlobalCts = CancellationTokenSource.CreateLinkedTokenSource(inputRegTimeoutCts.Token, connConfTimeoutCts.Token, cancel);
+		using CancellationTokenSource linkedRegistrationsCts = CancellationTokenSource.CreateLinkedTokenSource(inputRegTimeoutCts.Token, registrationsCts.Token, cancellationToken);
+		using CancellationTokenSource linkedConfirmationsCts = CancellationTokenSource.CreateLinkedTokenSource(connConfTimeoutCts.Token, confirmationsCts.Token, cancellationToken);
+		using CancellationTokenSource timeoutAndGlobalCts = CancellationTokenSource.CreateLinkedTokenSource(inputRegTimeoutCts.Token, connConfTimeoutCts.Token, cancellationToken);
 
 		async Task<AliceClient?> RegisterInputAsync(SmartCoin coin)
 		{
@@ -462,6 +459,11 @@ public class CoinJoinClient
 									confirmationsCts.Cancel();
 								}
 							}
+
+							if (wrongPhaseExceptionData.CurrentPhase == Phase.Ended)
+							{
+								throw;
+							}
 						}
 						else
 						{
@@ -489,6 +491,9 @@ public class CoinJoinClient
 							Logger.LogError(FormatLog($"{nameof(InputBannedExceptionData)} is missing.", roundState));
 						}
 						var bannedUntil = inputBannedExData?.BannedUntil ?? DateTimeOffset.UtcNow + TimeSpan.FromDays(1);
+
+						// Mark the coin now so that we can tell a ban apart from other registration failures.
+						coin.BannedUntilUtc = bannedUntil;
 						CoinJoinClientProgress.SafeInvoke(this, new CoinBanned(coin, bannedUntil));
 						Logger.LogInfo(FormatLog($"{coin.Coin.Outpoint} is banned until {bannedUntil}.", roundState));
 						break;
@@ -504,9 +509,10 @@ public class CoinJoinClient
 			}
 			catch (OperationCanceledException ex)
 			{
-				if (cancel.IsCancellationRequested)
+				if (cancellationToken.IsCancellationRequested)
 				{
 					Logger.LogDebug(FormatLog("User requested cancellation of registration and confirmation.", roundState));
+					throw;
 				}
 				else if (registrationsCts.IsCancellationRequested)
 				{
@@ -538,12 +544,12 @@ public class CoinJoinClient
 		// Gets the list of scheduled dates/time in the remaining available time frame when each alice has to be registered.
 		var remainingTimeForRegistration = roundState.InputRegistrationEnd - DateTimeOffset.UtcNow;
 
-		Logger.LogDebug(FormatLog($"Inputs({smartCoins.Count()}) registration started - it will end in: {remainingTimeForRegistration:hh\\:mm\\:ss}.", roundState));
+		Logger.LogDebug(FormatLog($"Inputs({smartCoins.Count}) registration started - it will end in: {remainingTimeForRegistration:hh\\:mm\\:ss}.", roundState));
 
 		// Decrease the available time, so the clients hurry up.
 		var safetyBuffer = TimeSpan.FromMinutes(1);
-		var remainingTime = roundState.InputRegistrationEnd - safetyBuffer;
-		var scheduledDates = remainingTime.GetScheduledDates(smartCoins.Count());
+		var registrationDeadline = roundState.InputRegistrationEnd - safetyBuffer;
+		var scheduledDates = GetScheduledDates(smartCoins.Count, DateTimeOffset.UtcNow, registrationDeadline, TimeSpan.MaxValue);
 
 		// Creates scheduled tasks (tasks that wait until the specified date/time and then perform the real registration)
 		var aliceClients = smartCoins.Zip(
@@ -567,9 +573,8 @@ public class CoinJoinClient
 			.Cast<AliceClient>()
 			.ToImmutableArray();
 
-		if (!successfulAlices.Any() && lastUnexpectedRoundPhaseException is { })
+		if (!successfulAlices.Any() && lastUnexpectedRoundPhaseException is not null)
 		{
-			// In this case the coordinator aborted the round - throw only one exception and log outside.
 			throw lastUnexpectedRoundPhaseException;
 		}
 
@@ -629,9 +634,14 @@ public class CoinJoinClient
 		return AllExpectedScriptsArePresent() && AllOutputsHaveAtLeastTheExpectedValue();
 	}
 
-	private async Task SignTransactionAsync(
-		IEnumerable<AliceClient> aliceClients,
-		TransactionWithPrecomputedData unsignedCoinJoinTransaction,
+	/// <summary>
+	/// Posts the signatures. Success means every Alice signed. A failed request does not take the posted
+	/// signatures with it: the failure carries the Alices that did sign, because those inputs are whitelisted
+	/// for the blame round. Cancellation propagates as everywhere else.
+	/// </summary>
+	private async Task<Result<NotAllAlicesSigned>> SignTransactionAsync(
+		ImmutableArray<AliceClient> aliceClients,
+		PSBT unsignedPsbt,
 		DateTimeOffset signingStartTime,
 		DateTimeOffset signingEndTime,
 		CancellationToken cancellationToken)
@@ -639,7 +649,7 @@ public class CoinJoinClient
 		// Maximum signing request delay is 50 seconds, because
 		// - the fast track signing phase will be 1m 30s, so we want to give a decent time for the requests to be sent out.
 		var maximumSigningRequestDelay = TimeSpan.FromSeconds(50);
-		var scheduledDates = signingEndTime.GetScheduledDates(aliceClients.Count(), signingStartTime, maximumSigningRequestDelay);
+		var scheduledDates = GetScheduledDates(aliceClients.Length, signingStartTime, signingEndTime, maximumSigningRequestDelay);
 
 		var tasks = aliceClients.Zip(
 			scheduledDates,
@@ -650,23 +660,47 @@ public class CoinJoinClient
 				{
 					await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
 				}
+
+				if (aliceClient.SmartCoin.SpenderTransaction is { } spenderTransaction)
+				{
+					Logger.LogInfo(FormatLog($"Not signing, the coin was spent by {spenderTransaction.GetHash()}.", aliceClient));
+					return false;
+				}
+
 				try
 				{
-					await aliceClient.SignTransactionAsync(unsignedCoinJoinTransaction, _keyChain, cancellationToken).ConfigureAwait(false);
+					await aliceClient.SignTransactionAsync(unsignedPsbt, _keyChain, cancellationToken).ConfigureAwait(false);
+					return true;
 				}
 				catch (WabiSabiProtocolException ex) when (ex.ErrorCode == WabiSabiProtocolErrorCode.WitnessAlreadyProvided)
 				{
-					Logger.LogDebug(FormatLog("Signature was already sent - bypassing error.", ex.ToString()));
+					Logger.LogDebug(FormatLog("Signature was already sent - bypassing error.", aliceClient));
+					return true;
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					Logger.LogInfo(FormatLog($"Failed to post the signature: {ex.Message}", aliceClient));
+					Logger.LogDebug(FormatLog(ex.ToString(), aliceClient));
+					return false;
 				}
 			})
 			.ToImmutableArray();
 
-		await Task.WhenAll(tasks).ConfigureAwait(false);
+		var signed = await Task.WhenAll(tasks).ConfigureAwait(false);
+
+		if (signed.All(s => s))
+		{
+			return Result<NotAllAlicesSigned>.Ok();
+		}
+
+		return new NotAllAlicesSigned(aliceClients.Where((_, i) => signed[i]).ToImmutableArray());
 	}
 
-	private async Task ReadyToSignAsync(IEnumerable<AliceClient> aliceClients, DateTimeOffset readyToSignEndTime, CancellationToken cancellationToken)
+	private record NotAllAlicesSigned(ImmutableArray<AliceClient> AliceClientsThatSigned);
+
+	private async Task ReadyToSignAsync(ImmutableArray<AliceClient> aliceClients, DateTimeOffset readyToSignEndTime, CancellationToken cancellationToken)
 	{
-		var scheduledDates = GetScheduledDates(aliceClients.Count(), DateTimeOffset.UtcNow, readyToSignEndTime, MaximumRequestDelay);
+		var scheduledDates = GetScheduledDates(aliceClients.Length, DateTimeOffset.UtcNow, readyToSignEndTime, MaximumRequestDelay);
 
 		var tasks = aliceClients.Zip(
 			scheduledDates,
@@ -696,7 +730,13 @@ public class CoinJoinClient
 
 	internal virtual ImmutableList<DateTimeOffset> GetScheduledDates(int howMany, DateTimeOffset startTime, DateTimeOffset endTime, TimeSpan maximumRequestDelay)
 	{
-		return endTime.GetScheduledDates(howMany, startTime, maximumRequestDelay);
+		var remainingTime = endTime - startTime;
+		if (remainingTime > maximumRequestDelay)
+		{
+			remainingTime = maximumRequestDelay;
+		}
+
+		return remainingTime.SamplePoisson(howMany, startTime);
 	}
 
 	private void LogCoinJoinSummary(ImmutableArray<AliceClient> registeredAliceClients, IEnumerable<TxOut> myOutputs, RoundState roundState)
@@ -745,14 +785,7 @@ public class CoinJoinClient
 		// Check if the round restrictions for blame rounds are satisfied. If not, it means that the coordinator is trying to cheat.
 		if (roundRestrictions is BlameRoundRestrictions restrictions)
 		{
-			var currentMaxSuggestedAmount = roundState.CoinjoinState.Parameters.MaxSuggestedAmount;
 			var currentMiningFeeRate = roundState.CoinjoinState.Parameters.MiningFeeRate;
-
-			if (restrictions.SuggestedAmount != currentMaxSuggestedAmount)
-			{
-				Logger.LogWarning(FormatLog($"Suggested amount is {currentMaxSuggestedAmount}. Value {restrictions.SuggestedAmount} was expected. Is coordinator cheating?", roundState));
-				throw new InvalidOperationException($"Round ({roundState.Id}) uses invalid suggested amount.");
-			}
 
 			foreach (var inputCoin in roundState.CoinjoinState.Inputs)
 			{
@@ -795,11 +828,11 @@ public class CoinJoinClient
 		}
 
 		// Verify other participants' inputs to detect a malicious coordinator.
-		await _verifyInputsExistance(theirCoins.ToArray(), cancellationToken).ConfigureAwait(false);
+		await _verifyInputsExistence(theirCoins.ToArray(), cancellationToken).ConfigureAwait(false);
 
 		var arePaymentsAllowed = registeredAliceClients.All(x => x.SmartCoin.IsPrivate(_minAnonScoreForPayments));
 
-		var outputTxOuts = _outputProvider.GetOutputs(roundId, roundParameters, registeredCoinEffectiveValues, theirCoinEffectiveValues, (int)availableVsizes.Sum(), arePaymentsAllowed).ToArray();
+		var outputTxOuts = _outputProvider.GetOutputs(roundId, roundParameters, registeredCoins.Select(x => x.Outpoint).ToImmutableArray(), registeredCoinEffectiveValues, theirCoinEffectiveValues, (int)availableVsizes.Sum(), arePaymentsAllowed).ToArray();
 
 		DependencyGraph dependencyGraph = DependencyGraph.ResolveCredentialDependencies(registeredCoinEffectiveValues, outputTxOuts, roundParameters.MiningFeeRate, availableVsizes, roundParameters.MaxAmountCredentialValue, roundParameters.MaxVsizeCredentialValue);
 		DependencyGraphTaskScheduler scheduler = new(dependencyGraph);
@@ -815,7 +848,7 @@ public class CoinJoinClient
 			// Output registration.
 			Logger.LogDebug(FormatLog($"Output registration started - it will end in: {outputRegistrationEndTime - DateTimeOffset.UtcNow:hh\\:mm\\:ss}.", roundState));
 
-			var outputRegistrationScheduledDates = outputRegistrationEndTime.GetScheduledDates(outputTxOuts.Length, DateTimeOffset.UtcNow, MaximumRequestDelay);
+			var outputRegistrationScheduledDates = GetScheduledDates(outputTxOuts.Length, DateTimeOffset.UtcNow, outputRegistrationEndTime, MaximumRequestDelay);
 			var registrationResult = await scheduler.StartOutputRegistrationsAsync(outputTxOuts, bobClientFactory, outputRegistrationScheduledDates, combinedToken).ConfigureAwait(false);
 			registrationResult.MatchDo(
 				OnOutputRegistrationSuccess,
@@ -874,19 +907,26 @@ public class CoinJoinClient
 		Logger.LogDebug(FormatLog($"Transaction signing phase started - it will end in: {signingStateEndTime - DateTimeOffset.UtcNow:hh\\:mm\\:ss}.", roundState));
 
 		var signingState = roundState.Assert<SigningState>();
-		var unsignedCoinJoin = signingState.CreateUnsignedTransactionWithPrecomputedData();
+
+		// Only consider our registered inputs that appear in the proposed transaction. This ensures that if we deliberately
+		// withhold a valid signature for one of them, the coordinator cannot construct a valid transaction to broadcast.
+		var inputsInRound = signingState.Inputs.Select(input => input.Outpoint).ToHashSet();
+		var alicesInTransaction = registeredAliceClients
+			.Where(alice => inputsInRound.Contains(alice.SmartCoin.Outpoint))
+			.ToImmutableArray();
+		var unsignedPsbt = signingState.CreateUnsignedPsbt();
 
 		// If everything is okay, then sign all the inputs. Otherwise, in case there are missing outputs, the server is
 		// lying (it lied us before when it responded with 200 OK to the OutputRegistration requests or it is lying us
 		// now when we identify as satoshi.
 		// In this scenario we should ban the coordinator and stop dealing with it.
 		// see more: https://github.com/WalletWasabi/WalletWasabi/issues/8171
-		var actualInputCount = signingState.Inputs.Count();
-		var isItSoloCoinjoin = actualInputCount == registeredAliceClients.Length;
+		var actualInputCount = signingState.Inputs.DistinctBy(i => i.Outpoint).Count();
+		var isItSoloCoinjoin = actualInputCount == alicesInTransaction.Length;
 		var isItForbiddenSoloCoinjoining = isItSoloCoinjoin && !_coinJoinConfiguration.AllowSoloCoinjoining;
 		if (isItForbiddenSoloCoinjoining)
 		{
-			Logger.LogInfo("I am the only one in that coinjoin.", roundState);
+			Logger.LogInfo(FormatLog("I am the only one in that coinjoin.", roundState));
 		}
 
 		var hasTooFewInputs = actualInputCount < _coinJoinConfiguration.AbsoluteMinInputCount;
@@ -895,7 +935,7 @@ public class CoinJoinClient
 			Logger.LogInfo(FormatLog($"Transaction has {actualInputCount} inputs but minimum required is {_coinJoinConfiguration.AbsoluteMinInputCount}.", roundState));
 		}
 
-		bool allMyOutputsArePresent = SanityCheck(outputTxOuts, unsignedCoinJoin.Transaction.Outputs);
+		bool allMyOutputsArePresent = SanityCheck(outputTxOuts, unsignedPsbt.GetGlobalTransaction().Outputs);
 
 		if (!allMyOutputsArePresent)
 		{
@@ -911,7 +951,8 @@ public class CoinJoinClient
 			Logger.LogInfo(FormatLog("Effective fee rate of the transaction is lower than expected.", roundState));
 		}
 
-		var mustSignAllInputs = !isItForbiddenSoloCoinjoining && !hasTooFewInputs && allMyOutputsArePresent && !isCoordinatorTakingExtraFees;
+		var allMyInputsArePresent = alicesInTransaction.Length == registeredAliceClients.Length;
+		var mustSignAllInputs = allMyInputsArePresent && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs && !isCoordinatorTakingExtraFees;
 		if (!mustSignAllInputs)
 		{
 			Logger.LogInfo(FormatLog("A subset of inputs will be signed.", roundState));
@@ -919,9 +960,9 @@ public class CoinJoinClient
 
 		// Send signature.
 		var combinedToken = linkedCts.Token;
-		var alicesToSign = mustSignAllInputs
-			? registeredAliceClients
-			: registeredAliceClients.RemoveAt(_secureRandom.GetInt(0, registeredAliceClients.Length));
+		var alicesToSign = mustSignAllInputs || alicesInTransaction.IsEmpty
+			? alicesInTransaction
+			: alicesInTransaction.RemoveAt(_secureRandom.GetInt(0, alicesInTransaction.Length));
 
 		var delayBeforeSigning = TimeSpan.FromSeconds(roundState.CoinjoinState.Parameters.DelayTransactionSigning ? 50 : 0);
 		var signingStateStartTime = DateTimeOffset.UtcNow + delayBeforeSigning;
@@ -929,18 +970,20 @@ public class CoinJoinClient
 		// Once our last witness reaches the coordinator it can broadcast the transaction, whether or not
 		// we get to know it: the response can be lost, the round can be cancelled, the app can be closed.
 		// So the payments have to leave the in-progress state.
+		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
 		if (mustSignAllInputs)
 		{
-			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedCoinJoin.Transaction.GetHash()));
+			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
 		}
 
-		await SignTransactionAsync(alicesToSign, unsignedCoinJoin, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
-		Logger.LogInfo(FormatLog($"{alicesToSign.Length} out of {registeredAliceClients.Length} of your Alices have signed the coinjoin transaction.", roundState));
+		var signingResult = await SignTransactionAsync(alicesToSign, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
+		var alicesThatSigned = signingResult.Match(_ => alicesToSign, failure => failure.AliceClientsThatSigned);
+		Logger.LogInfo(FormatLog($"{alicesThatSigned.Length} out of {registeredAliceClients.Length} of your Alices have signed the coinjoin transaction.", roundState));
 
-		return (unsignedCoinJoin.Transaction, alicesToSign);
+		return (unsignedTx, alicesThatSigned);
 	}
 
-	private async Task<ImmutableArray<AliceClient>> ProceedWithInputRegAndConfirmAsync(IEnumerable<SmartCoin> smartCoins, RoundState roundState, CancellationToken cancellationToken)
+	private async Task<ImmutableArray<AliceClient>> ProceedWithInputRegAndConfirmAsync(ImmutableList<SmartCoin> smartCoins, RoundState roundState, CancellationToken cancellationToken)
 	{
 		// Because of the nature of the protocol, the input registration and the connection confirmation phases are done subsequently thus they have a merged timeout.
 		var timeUntilOutputReg = roundState.InputRegistrationEnd - DateTimeOffset.UtcNow + roundState.CoinjoinState.Parameters.ConnectionConfirmationTimeout;
@@ -969,5 +1012,5 @@ public class CoinJoinClient
 		public static readonly UnrestrictedRound Instance = new();
 	}
 
-	public record BlameRoundRestrictions(ImmutableArray<Coin> PreviousRoundSignedCoins, Money SuggestedAmount) : IRoundRestrictions;
+	public record BlameRoundRestrictions(ImmutableArray<Coin> PreviousRoundSignedCoins) : IRoundRestrictions;
 }

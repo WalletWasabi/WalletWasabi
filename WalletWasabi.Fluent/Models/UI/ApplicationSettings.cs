@@ -2,11 +2,9 @@ using System.Globalization;
 using System.Linq;
 using Avalonia.Controls;
 using NBitcoin;
-using ReactiveUI;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using WalletWasabi.Bases;
 using WalletWasabi.Client.Configuration;
 using WalletWasabi.Discoverability;
 using WalletWasabi.Fluent.Extensions;
@@ -14,9 +12,9 @@ using WalletWasabi.Fluent.Helpers;
 using WalletWasabi.Fluent.Infrastructure;
 using WalletWasabi.Helpers;
 using WalletWasabi.Logging;
-using WalletWasabi.Models;
 using WalletWasabi.Services;
 using Unit = System.Reactive.Unit;
+using WalletWasabi.Fluent.Configuration;
 
 namespace WalletWasabi.Fluent.Models.UI;
 
@@ -41,7 +39,8 @@ public partial class ApplicationSettings : ReactiveObject
 	[AutoNotify] private string _bitcoinRpcUri;
 	[AutoNotify] private string _bitcoinRpcCredentialString;
 	[AutoNotify] private string _dustThreshold;
-	[AutoNotify] private string _exchangeRateProvider;
+	[AutoNotify] private string? _exchangeRateProvider;
+	[AutoNotify] private string _fiatCurrency;
 	[AutoNotify] private string _feeRateEstimationProvider;
 	[AutoNotify] private string _externalTransactionBroadcaster;
 
@@ -87,6 +86,7 @@ public partial class ApplicationSettings : ReactiveObject
 		// Connections
 		_useTor = Config.ObjectToTorMode(persistentConfig.UseTor);
 		_exchangeRateProvider = persistentConfig.ExchangeRateProvider;
+		_fiatCurrency = uiConfig.FiatCurrency;
 		_feeRateEstimationProvider = persistentConfig.FeeRateEstimationProvider;
 		_externalTransactionBroadcaster = persistentConfig.ExternalTransactionBroadcaster;
 
@@ -131,6 +131,7 @@ public partial class ApplicationSettings : ReactiveObject
 		// Connections
 		UseTor = Config.ObjectToTorMode(persistentConfig.UseTor);
 		ExchangeRateProvider = persistentConfig.ExchangeRateProvider;
+		FiatCurrency = uiConfig.FiatCurrency;
 		FeeRateEstimationProvider = persistentConfig.FeeRateEstimationProvider;
 		ExternalTransactionBroadcaster = persistentConfig.ExternalTransactionBroadcaster;
 
@@ -211,9 +212,11 @@ public partial class ApplicationSettings : ReactiveObject
 				x => x.CustomChangeAddress,
 				x => x.RunOnSystemStartup,
 				x => x.HideOnClose,
+				x => x.FiatCurrency,
 				x => x.Oobe,
 				x => x.LastVersionHighlightsDisplayed,
-				x => x.WindowState)
+				x => x.WindowState,
+				(_, _, _, _, _, _, _, _, _, _) => Unit.Default)
 			.Skip(1)
 			.Throttle(TimeSpan.FromMilliseconds(ThrottleTime))
 			.Do(_ => ApplyUiConfigChanges())
@@ -254,6 +257,8 @@ public partial class ApplicationSettings : ReactiveObject
 			Oobe = Oobe,
 			LastVersionHighlightsDisplayed = LastVersionHighlightsDisplayed
 		};
+
+		newUiConfig.ToFile();
 
 		ApplyConfigs(newPersistentConfig, newUiConfig);
 	}
@@ -323,7 +328,7 @@ public partial class ApplicationSettings : ReactiveObject
 			AbsoluteMinInputCount = int.TryParse(AbsoluteMinInputCount, out var absoluteMinInputCount) ?
 				absoluteMinInputCount :
 				Constants.DefaultAbsoluteMinInputCount,
-			ExchangeRateProvider = ExchangeRateProvider,
+			ExchangeRateProvider = ExchangeRateProvider ?? "none",
 			FeeRateEstimationProvider = FeeRateEstimationProvider,
 			ExternalTransactionBroadcaster = ExternalTransactionBroadcaster
 		};
@@ -365,6 +370,7 @@ public partial class ApplicationSettings : ReactiveObject
 		_uiConfig.IsCustomChangeAddress = CustomChangeAddress;
 		_uiConfig.RunOnSystemStartup = RunOnSystemStartup;
 		_uiConfig.HideOnClose = HideOnClose;
+		_uiConfig.FiatCurrency = FiatCurrency;
 		_uiConfig.Oobe = Oobe;
 		_uiConfig.LastVersionHighlightsDisplayed = LastVersionHighlightsDisplayed;
 		_uiConfig.WindowState = WindowState.ToString();
