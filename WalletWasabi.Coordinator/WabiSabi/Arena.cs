@@ -478,7 +478,7 @@ public partial class Arena : PeriodicRunner
 			var txOut = new TxOut(coordinatorOutputValue, coordinatorScriptPubKey);
 			if (!txOut.IsDust())
 			{
-				return coinjoin.AddOutputNoMinAmountCheck(txOut)
+				return coinjoin.AddCoordinatorOutput(txOut)
 					.AsPayingForSharedOverhead();
 			}
 		}
