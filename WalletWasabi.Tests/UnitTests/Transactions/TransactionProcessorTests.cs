@@ -1668,6 +1668,144 @@ public class TransactionProcessorTests
 		return inputs;
 	}
 
+	[Fact]
+	public async Task ForgedMempoolTransaction_SpendingTaprootWithForeignInput_IsRejectedAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+
+		// 1. Fund the wallet with a confirmed Taproot coin.
+		var taprootKey = transactionProcessor.KeyManager.GetNextReceiveKey(new LabelsArray("TaprootFunding"), ScriptPubKeyType.TaprootBIP86);
+		var fundingTx = CreateCreditingTransaction(taprootKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86), Money.Coins(1.0m), height: 100);
+		transactionProcessor.Process(fundingTx);
+		var taprootCoin = Assert.Single(transactionProcessor.Coins);
+		Assert.True(taprootCoin.Confirmed);
+
+		// 2. Forged unconfirmed tx spending our Taproot coin plus a dummy foreign input with no witness.
+		var unsignedForgedTx = Network.RegTest.CreateTransaction();
+		unsignedForgedTx.Inputs.Add(taprootCoin.Outpoint, Script.Empty, WitScript.Empty);
+		unsignedForgedTx.Inputs.Add(GetRandomOutPoint(), Script.Empty, WitScript.Empty);
+		unsignedForgedTx.Outputs.Add(Money.Coins(0.9999m), BitcoinFactory.CreateScript());
+
+		var unsignedResult = transactionProcessor.Process(new SmartTransaction(unsignedForgedTx, Height.Mempool));
+
+		Assert.False(unsignedResult.IsNews);
+		Assert.Single(transactionProcessor.Coins, c => c.Outpoint == taprootCoin.Outpoint && !c.IsSpent());
+		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(unsignedForgedTx.GetHash(), out _));
+
+		// 3. Same attack with a bogus 64-byte witness attached.
+		var bogusWitnessTx = unsignedForgedTx.Clone();
+		bogusWitnessTx.Inputs[0].WitScript = new WitScript(new byte[64]);
+		bogusWitnessTx.Outputs[0].Value = Money.Coins(0.9998m);
+
+		var bogusResult = transactionProcessor.Process(new SmartTransaction(bogusWitnessTx, Height.Mempool));
+
+		Assert.False(bogusResult.IsNews);
+		Assert.Single(transactionProcessor.Coins, c => c.Outpoint == taprootCoin.Outpoint && !c.IsSpent());
+		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(bogusWitnessTx.GetHash(), out _));
+	}
+
+	[Fact]
+	public async Task UnconfirmedCoinJoin_SpendingTaprootWithRegisteredSpentOutputs_VerifiesSignatureAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+		var keyChain = new WalletWasabi.WabiSabi.Client.KeyChain(transactionProcessor.KeyManager, "password");
+
+		// 1. Fund the wallet with a confirmed Taproot coin.
+		var taprootKey = transactionProcessor.KeyManager.GetNextReceiveKey(new LabelsArray("TaprootFunding"), ScriptPubKeyType.TaprootBIP86);
+		var fundingTx = CreateCreditingTransaction(taprootKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86), Money.Coins(1.0m), height: 100);
+		transactionProcessor.Process(fundingTx);
+		var taprootCoin = Assert.Single(transactionProcessor.Coins);
+
+		// 2. Build a coinjoin-like transaction spending our Taproot coin and a foreign Taproot coin.
+		using var foreignKey = new Key();
+		var foreignTxOut = new TxOut(Money.Coins(2.0m), foreignKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86));
+		var foreignOutpoint = GetRandomOutPoint();
+
+		var cjOutKey = transactionProcessor.KeyManager.GetNextReceiveKey(LabelsArray.Empty, ScriptPubKeyType.TaprootBIP86);
+		var unsignedCj = Network.RegTest.CreateTransaction();
+		unsignedCj.Inputs.Add(taprootCoin.Outpoint, Script.Empty, WitScript.Empty);
+		unsignedCj.Inputs.Add(foreignOutpoint, Script.Empty, WitScript.Empty);
+		unsignedCj.Outputs.Add(Money.Coins(0.9999m), cjOutKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86));
+		unsignedCj.Outputs.Add(Money.Coins(1.9999m), BitcoinFactory.CreateScript());
+
+		TxOut[] spentOutputs = [taprootCoin.TxOut, foreignTxOut];
+		transactionProcessor.RegisterSpentOutputs(unsignedCj.GetHash(), spentOutputs);
+
+		// 3. Replaying the unsigned coinjoin transaction (e.g. from /status) must still be rejected.
+		var unsignedResult = transactionProcessor.Process(new SmartTransaction(unsignedCj.Clone(), Height.Mempool));
+		Assert.False(unsignedResult.IsNews);
+		Assert.Single(transactionProcessor.Coins, c => c.Outpoint == taprootCoin.Outpoint && !c.IsSpent());
+
+		// 4. Our input signed, the foreign one not: a coinjoin that is not fully signed is rejected too.
+		var psbt = PSBT.FromTransaction(unsignedCj, Network.RegTest);
+		psbt.Inputs[0].WitnessUtxo = taprootCoin.TxOut;
+		psbt.Inputs[1].WitnessUtxo = foreignTxOut;
+		keyChain.Sign(psbt);
+		psbt.Inputs[0].FinalizeInput();
+
+		var partlySignedCj = unsignedCj.Clone();
+		partlySignedCj.Inputs[0].WitScript = psbt.Inputs[0].FinalScriptWitness!;
+
+		var partlySignedResult = transactionProcessor.Process(new SmartTransaction(partlySignedCj, Height.Mempool));
+		Assert.False(partlySignedResult.IsNews);
+		Assert.False(taprootCoin.IsSpent());
+
+		// 5. Fully signed: accepted.
+		psbt.SignWithKeys(foreignKey);
+		psbt.Inputs[1].FinalizeInput();
+		var signedCj = psbt.ExtractTransaction();
+
+		var signedResult = transactionProcessor.Process(new SmartTransaction(signedCj, Height.Mempool));
+		Assert.True(signedResult.IsNews);
+		Assert.True(taprootCoin.IsSpent());
+		Assert.Single(transactionProcessor.Coins, c => c.ScriptPubKey == cjOutKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86));
+	}
+
+	[Fact]
+	public async Task UnconfirmedCoinJoin_SpendingTaprootWithPersistedCoinjoinCosts_AcceptedOnReloadAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+		var keyChain = new WalletWasabi.WabiSabi.Client.KeyChain(transactionProcessor.KeyManager, "password");
+
+		var taprootKey = transactionProcessor.KeyManager.GetNextReceiveKey(new LabelsArray("TaprootFunding"), ScriptPubKeyType.TaprootBIP86);
+		var fundingTx = CreateCreditingTransaction(taprootKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86), Money.Coins(1.0m), height: 100);
+		transactionProcessor.Process(fundingTx);
+		var taprootCoin = Assert.Single(transactionProcessor.Coins);
+
+		using var foreignKey = new Key();
+		var foreignTxOut = new TxOut(Money.Coins(2.0m), foreignKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86));
+		var cjOutKey = transactionProcessor.KeyManager.GetNextReceiveKey(LabelsArray.Empty, ScriptPubKeyType.TaprootBIP86);
+
+		var unsignedCj = Network.RegTest.CreateTransaction();
+		unsignedCj.Inputs.Add(taprootCoin.Outpoint, Script.Empty, WitScript.Empty);
+		unsignedCj.Inputs.Add(GetRandomOutPoint(), Script.Empty, WitScript.Empty);
+		unsignedCj.Outputs.Add(Money.Coins(0.9999m), cjOutKey.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86));
+		unsignedCj.Outputs.Add(Money.Coins(1.9999m), BitcoinFactory.CreateScript());
+
+		var psbt = PSBT.FromTransaction(unsignedCj, Network.RegTest);
+		psbt.Inputs[0].WitnessUtxo = taprootCoin.TxOut;
+		psbt.Inputs[1].WitnessUtxo = foreignTxOut;
+		keyChain.Sign(psbt);
+		psbt.Inputs[0].FinalizeInput();
+
+		var signedCj = unsignedCj.Clone();
+		signedCj.Inputs[0].WitScript = psbt.Inputs[0].FinalScriptWitness!;
+
+		// After a restart the spent outputs are gone, so our Taproot input cannot be verified.
+		var unknownResult = transactionProcessor.Process(new SmartTransaction(signedCj, Height.Mempool));
+		Assert.False(unknownResult.IsNews);
+		Assert.False(taprootCoin.IsSpent());
+
+		// Unless it is a coinjoin we finished: CoinJoinManager persisted its costs.
+		transactionProcessor.KeyManager.AddCoinjoinCosts(unsignedCj.GetHash(), WalletWasabi.WabiSabi.Client.CoinJoin.Client.CoinjoinCosts.Zero);
+		var signedResult = transactionProcessor.Process(new SmartTransaction(signedCj, Height.Mempool));
+		Assert.True(signedResult.IsNews);
+		Assert.True(taprootCoin.IsSpent());
+	}
+
 	/// <summary>
 	/// Regression test for the Electrum GHSA-6jp4-8v48-cc5v attack:
 	/// a forged unconfirmed transaction with invalid signatures that spends our coins must be rejected.
