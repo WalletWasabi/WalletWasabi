@@ -3,7 +3,6 @@ using NBitcoin.Protocol;
 using NBitcoin.Protocol.Behaviors;
 using System.Collections.Concurrent;
 using System.Linq;
-using System.Net;
 using System.Threading.Tasks;
 using WalletWasabi.Blockchain.Mempool;
 using WalletWasabi.Blockchain.Transactions;
@@ -55,17 +54,13 @@ public class P2pBehavior : NodeBehavior
 			{
 				await ProcessGetDataAsync(node, getDataPayload).ConfigureAwait(false);
 			}
-			else if (message.Message.Payload is TxPayload txPayload)
-			{
-				ProcessTx(txPayload);
-			}
 			else if (message.Message.Payload is FeeFilterPayload feeFilterPayload)
 			{
 				PeerFeeFilters[node] = feeFilterPayload.FeeRate;
 			}
 			else if (message.Message.Payload is InvPayload invPayload)
 			{
-				await ProcessInventoryAsync(node, invPayload).ConfigureAwait(false);
+				ProcessInventory(node, invPayload);
 			}
 		}
 		catch (OperationCanceledException ex)
@@ -79,41 +74,16 @@ public class P2pBehavior : NodeBehavior
 		}
 	}
 
-	private async Task ProcessInventoryAsync(Node node, InvPayload invPayload)
+	private void ProcessInventory(Node node, InvPayload invPayload)
 	{
-		var getDataPayload = new GetDataPayload();
-		foreach (var inv in invPayload.Inventory)
+		// We never ask peers for transactions. An announcement only tells us that one of ours propagated.
+		foreach (var inv in invPayload.Inventory.Where(inv => inv.Type.HasFlag(InventoryType.MSG_TX)))
 		{
-			if (ProcessInventoryVector(inv, node.RemoteSocketEndpoint))
+			if (MempoolService.TryGetFromBroadcastStore(inv.Hash, out TransactionBroadcastEntry? entry))
 			{
-				getDataPayload.Inventory.Add(new InventoryVector(node.AddSupportedOptions(inv.Type), inv.Hash));
+				entry.ConfirmPropagationOnce(node.RemoteSocketEndpoint);
 			}
 		}
-		if (getDataPayload.Inventory.Count != 0 && node.IsConnected)
-		{
-			await node.SendMessageAsync(getDataPayload).ConfigureAwait(false);
-		}
-	}
-
-	private bool ProcessInventoryVector(InventoryVector inv, EndPoint remoteSocketEndpoint)
-	{
-		if (inv.Type.HasFlag(InventoryType.MSG_TX))
-		{
-			if (MempoolService.TryGetFromBroadcastStore(inv.Hash, out TransactionBroadcastEntry? entry)) // If we have the transaction then adjust confirmation.
-			{
-				entry.ConfirmPropagationOnce(remoteSocketEndpoint);
-			}
-
-			// If we already processed it, then don't ask for it.
-			if (MempoolService.IsProcessed(inv.Hash))
-			{
-				return false;
-			}
-
-			return true;
-		}
-
-		return false;
 	}
 
 	private async Task ProcessGetDataAsync(Node node, GetDataPayload payload)
@@ -141,13 +111,6 @@ public class P2pBehavior : NodeBehavior
 				}
 			}
 		}
-	}
-
-	private void ProcessTx(TxPayload payload)
-	{
-		Transaction transaction = payload.Object;
-		transaction.PrecomputeHash(false, true);
-		MempoolService.Process(transaction);
 	}
 
 	public override object Clone() => new P2pBehavior(MempoolService);

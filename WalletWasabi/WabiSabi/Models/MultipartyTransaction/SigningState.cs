@@ -99,6 +99,31 @@ public record SigningState : MultipartyTransactionState
 		return tx;
 	}
 
+	/// <summary>Puts the published witnesses on the transaction we signed, so the coordinator cannot change the txid.</summary>
+	/// <returns>The signed transaction, or null when a witness is missing or does not verify against the spent outputs.</returns>
+	public Transaction? TryAddWitnesses(Transaction unsignedCoinJoin)
+	{
+		var tx = unsignedCoinJoin.Clone();
+		var coins = Inputs.DistinctBy(x => x.Outpoint).ToDictionary(x => x.Outpoint);
+		if (!tx.Inputs.All(x => coins.ContainsKey(x.PrevOut)))
+		{
+			return null;
+		}
+
+		var precomputedData = tx.PrecomputeTransactionData(tx.Inputs.Select(x => coins[x.PrevOut].TxOut).ToArray());
+		foreach (var input in tx.Inputs.AsIndexedInputs())
+		{
+			if (!Witnesses.TryGetValue((int)input.Index, out var witness))
+			{
+				return null;
+			}
+
+			input.WitScript = witness;
+		}
+
+		return tx.Inputs.AsIndexedInputs().All(x => x.VerifyScript(coins[x.PrevOut], ScriptVerify.Standard, precomputedData, out _)) ? tx : null;
+	}
+
 	public PSBT CreateUnsignedPsbt()
 	{
 		var tx = CreateUnsignedTransaction();

@@ -448,7 +448,9 @@ public static partial class Decode
 		});
 
 	private static Decoder<SigningState> SigningState =>
-		RoundEvents.Map(events => new SigningState(null!, events));
+		RoundEvents.AndThen(events => Field("Witnesses", Dictionary(WitScript))
+			.Map(witnesses => new SigningState(null!, events) { Witnesses = witnesses.ToImmutableDictionary(x => int.Parse(x.Key), x => x.Value) })
+			.Catch());
 
 	private static Decoder<InputRegistrationRequest> InputRegistrationRequest =>
 		Object(get => new InputRegistrationRequest(

@@ -34,7 +34,6 @@ There are a few special switches that are not present in the `Config.json` file 
 
 * **LogLevel** to specify the level of detail used during logging
 * **DataDir** to specify the path to the directory used during runtime.
-* **BlockOnly** to instruct wasabi to ignore p2p transactions
 * **Wallet** to instruct wasabi to open a wallet automatically after started.
 
 ### Examples

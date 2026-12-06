@@ -46,7 +46,6 @@ public class Config
 			[nameof(JsonRpcServerPrefixes)] = GetStringArrayValue("JsonRpcServerPrefixes", PersistentConfig.JsonRpcServerPrefixes.ToArray(), cliArgs),
 			[nameof(RpcOnionEnabled)] = GetBoolValue("RpcOnionEnabled", value: false, cliArgs),
 			[nameof(DustThreshold)] = GetMoneyValue("DustThreshold", PersistentConfig.DustThreshold, cliArgs),
-			[nameof(BlockOnlyMode)] = GetBoolValue("BlockOnly", value: false, cliArgs),
 			[nameof(LogLevel)] = GetStringValue("LogLevel", value: "", cliArgs),
 			[nameof(LogModes)] = GetLogModeArrayValue("LogModes", arrayValues: DefaultLogModes, cliArgs),
 			[nameof(EnableGpu)] = GetBoolValue("EnableGpu", PersistentConfig.EnableGpu, cliArgs),
@@ -99,7 +98,6 @@ public class Config
 			[nameof(JsonRpcServerPrefixes)] = "The Json RPC server prefixes",
 			[nameof(RpcOnionEnabled)] = "Publish the Json RPC Server as a Tor Onion service",
 			[nameof(DustThreshold)] = "The amount threshold under which coins received from others to already used addresses are considered a dust attack",
-			[nameof(BlockOnlyMode)] = "Wasabi listens only for blocks and not for transactions",
 			[nameof(LogLevel)] = "The level of detail in the logs: trace, debug, info, warning, error, or critical",
 			[nameof(LogModes)] = "The logging modes: console, and file (for multiple values use comma as a separator)",
 			[nameof(EnableGpu)] = "Use a GPU to render the user interface",
@@ -133,7 +131,6 @@ public class Config
 	public string[] JsonRpcServerPrefixes => GetEffectiveValue<string[]>(nameof(JsonRpcServerPrefixes));
 	public bool RpcOnionEnabled => GetEffectiveValue<bool>(nameof(RpcOnionEnabled));
 	public Money DustThreshold => GetEffectiveValue<Money>(nameof(DustThreshold));
-	public bool BlockOnlyMode => GetEffectiveValue<bool>(nameof(BlockOnlyMode));
 	public string ExchangeRateProvider => GetEffectiveValue<string>(nameof(ExchangeRateProvider));
 	public string FeeRateEstimationProvider => GetEffectiveValue<string>(nameof(FeeRateEstimationProvider));
 	public string ExternalTransactionBroadcaster => GetEffectiveValue<string>(nameof(ExternalTransactionBroadcaster));

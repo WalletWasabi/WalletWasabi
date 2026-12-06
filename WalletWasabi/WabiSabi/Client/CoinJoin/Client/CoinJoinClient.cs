@@ -321,6 +321,7 @@ public class CoinJoinClient
 					Coins: mySignedCoins,
 					OutputScripts: outputTxOuts.Select(o => o.ScriptPubKey).ToImmutableList(),
 					UnsignedCoinJoin: unsignedCoinJoin!,
+					SignedCoinJoin: roundState.Assert<SigningState>().TryAddWitnesses(unsignedCoinJoin!),
 					Costs: CalculateCosts(roundState.Assert<SigningState>(), myAliceClientsThatSigned.Select(a => a.SmartCoin.Coin), outputTxOuts)),
 				EndRoundState.NotAllAlicesSign => new DisruptedCoinJoinResult(
 					mySignedCoins,
