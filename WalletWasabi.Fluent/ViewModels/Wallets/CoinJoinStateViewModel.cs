@@ -6,7 +6,6 @@ using WalletWasabi.Fluent.Extensions;
 using WalletWasabi.Fluent.Infrastructure;
 using WalletWasabi.Fluent.Models.Wallets;
 using WalletWasabi.Fluent.State;
-using WalletWasabi.Fluent.ViewModels.Wallets.Settings;
 using WalletWasabi.Services;
 using WalletWasabi.WabiSabi.Client.CoinJoinProgressEvents;
 using WalletWasabi.WabiSabi.Client.StatusChangedEvents;
@@ -74,7 +73,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 
 	private CoinjoinError? _lastPlebStopActivatedEvent;
 
-	public CoinJoinStateViewModel(UiContext uiContext, IWalletModel wallet, Wallet walletInstance, WalletCoinjoinModel walletCoinjoinModel, WalletSettingsViewModel settings) : base(uiContext)
+	public CoinJoinStateViewModel(UiContext uiContext, IWalletModel wallet, Wallet walletInstance, WalletCoinjoinModel walletCoinjoinModel) : base(uiContext)
 	{
 		_wallet = wallet;
 		_walletInstance = walletInstance;
@@ -162,26 +161,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 
 		_stateMachine.Start();
 
-		var coinJoinSettingsCommand = ReactiveCommand.Create(
-			() =>
-			{
-				settings.SelectedTab = 1;
-				UiContext.Navigate(NavigationTarget.DialogScreen).To(settings);
-			},
-			Observable.Return(!_wallet.IsWatchOnlyWallet));
-
-		NavigateToSettingsCommand = coinJoinSettingsCommand;
-		CanNavigateToCoinjoinSettings = coinJoinSettingsCommand.CanExecute;
-		NavigateToExcludedCoinsCommand = ReactiveCommand.Create(() => UiContext.Navigate().To().ExcludedCoins(_wallet));
-		NavigateToCoordinatorSettingsCommand = ReactiveCommand.CreateFromTask(async () =>
-		{
-			if (UiContext.MainViewModel is { } mainViewModel)
-			{
-				await mainViewModel.SettingsPage.ActivateCoordinatorTabAsync();
-			}
-		});
-		CoinJoinPaymentsCommand = ReactiveCommand.Create(() => UiContext.Navigate(NavigationTarget.DialogScreen).To().CoinJoinPayments(_wallet, _walletInstance));
-
 		IsCoinjoinSupported = _wallet.Coinjoin is not null;
 	}
 
@@ -210,12 +189,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 		PendingPaymentsChanged
 	}
 
-	public IObservable<bool> CanNavigateToCoinjoinSettings { get; }
-
-	public ICommand NavigateToSettingsCommand { get; }
-
-	public ICommand NavigateToExcludedCoinsCommand { get; }
-
 	public bool IsAutoCoinJoinEnabled => _wallet.Settings.AutoCoinjoin;
 
 	public IObservable<bool> AutoCoinJoinObservable { get; }
@@ -227,8 +200,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	public ICommand PlayCommand { get; }
 
 	public ICommand StopPauseCommand { get; }
-	public ICommand NavigateToCoordinatorSettingsCommand { get; }
-	public ICommand CoinJoinPaymentsCommand { get; }
 
 	private void ConfigureStateMachine()
 	{

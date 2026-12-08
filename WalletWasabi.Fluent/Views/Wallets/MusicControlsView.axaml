@@ -3,22 +3,10 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:wallets="clr-namespace:WalletWasabi.Fluent.ViewModels.Wallets"
-             xmlns:converters="clr-namespace:WalletWasabi.Fluent.Converters"
-             Background="Transparent"
              x:DataType="wallets:WalletViewModel"
              x:CompileBindings="True"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="64"
              x:Class="WalletWasabi.Fluent.Views.Wallets.MusicControlsView">
-  <UserControl.Resources>
-    <converters:ReplaceWordsByContentConverter x:Key="ReplaceWordsByContentConverter">
-      <ResourceDictionary x:CompileBindings="False">
-        <StaticResource x:Key="Play" ResourceKey="play_regular" />
-      </ResourceDictionary>
-    </converters:ReplaceWordsByContentConverter>
-  </UserControl.Resources>
-  <Interaction.Behaviors>
-    <BindPointerOverBehavior IsPointerOver="{Binding IsPointerOver}" />
-  </Interaction.Behaviors>
   <UserControl.Styles>
     <Style Selector=":is(TextBlock)">
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -59,106 +47,46 @@
           </StackPanel.Styles>
           <ThemeImage Height="35" Width="35" VerticalAlignment="Center" HorizontalAlignment="Center"
                       Source="{DynamicResource wasabi_logo_dynamic}" />
-          <Panel>
-            <StackPanel Orientation="Horizontal" Spacing="20" IsVisible="{Binding WalletModel.IsCoinJoinEnabled}">
-              <StackPanel Spacing="5">
-                <TransitioningContentControl MinWidth="350" MaxWidth="350" MinHeight="18" Content="{Binding CoinJoinStateViewModel.CurrentStatus}">
-                  <TransitioningContentControl.PageTransition>
-                    <PageSlide Duration="0:0:0.125" Orientation="Vertical" SlideInEasing="0.4,0,0.6,1" SlideOutEasing="0.4,0,0.6,1" />
-                  </TransitioningContentControl.PageTransition>
-                  <TransitioningContentControl.DataTemplates>
-                    <DataTemplate DataType="x:String">
-                      <TextBlock Text="{Binding .}" />
-                    </DataTemplate>
-                  </TransitioningContentControl.DataTemplates>
-                </TransitioningContentControl>
+          <StackPanel Spacing="5">
+            <TransitioningContentControl MinWidth="350" MaxWidth="350" MinHeight="18" Content="{Binding CoinJoinStateViewModel.CurrentStatus}">
+              <TransitioningContentControl.PageTransition>
+                <PageSlide Duration="0:0:0.125" Orientation="Vertical" SlideInEasing="0.4,0,0.6,1" SlideOutEasing="0.4,0,0.6,1" />
+              </TransitioningContentControl.PageTransition>
+              <TransitioningContentControl.DataTemplates>
+                <DataTemplate DataType="x:String">
+                  <TextBlock Text="{Binding .}" />
+                </DataTemplate>
+              </TransitioningContentControl.DataTemplates>
+            </TransitioningContentControl>
 
-                <ProgressBar Minimum="0" Maximum="100" IsIndeterminate="{Binding CoinJoinStateViewModel.IsCountDownDelayHappening}" Value="{Binding CoinJoinStateViewModel.ProgressValue}">
-                  <ProgressBar.Foreground>
-                    <SolidColorBrush Color="{DynamicResource SystemAccentColor}" Opacity="0.4" />
-                  </ProgressBar.Foreground>
-                  <ProgressBar.Background>
-                    <SolidColorBrush Color="{DynamicResource SystemBaseMediumColor}" Opacity="0.5" />
-                  </ProgressBar.Background>
-                </ProgressBar>
+            <ProgressBar Minimum="0" Maximum="100" IsIndeterminate="{Binding CoinJoinStateViewModel.IsCountDownDelayHappening}" Value="{Binding CoinJoinStateViewModel.ProgressValue}">
+              <ProgressBar.Foreground>
+                <SolidColorBrush Color="{DynamicResource SystemAccentColor}" Opacity="0.4" />
+              </ProgressBar.Foreground>
+              <ProgressBar.Background>
+                <SolidColorBrush Color="{DynamicResource SystemBaseMediumColor}" Opacity="0.5" />
+              </ProgressBar.Background>
+            </ProgressBar>
 
-                <DockPanel LastChildFill="False">
-                  <TextBlock Text="{Binding CoinJoinStateViewModel.LeftText}" DockPanel.Dock="Left" />
-                  <TextBlock Text="{Binding CoinJoinStateViewModel.RightText}" DockPanel.Dock="Right" />
-                </DockPanel>
-              </StackPanel>
-
-              <Separator Classes="vertical" />
-
-              <Button Classes="plain"
-                      IsVisible="{Binding CoinJoinStateViewModel.PauseVisible}"
-                      Command="{Binding CoinJoinStateViewModel.StopPauseCommand}">
-                <PathIcon Data="{StaticResource pause_regular}" />
-              </Button>
-
-              <Button Classes="plain"
-                      IsVisible="{Binding CoinJoinStateViewModel.StopVisible}"
-                      Command="{Binding CoinJoinStateViewModel.StopPauseCommand}">
-                <PathIcon Data="{StaticResource stop_regular}" />
-              </Button>
-
-              <Button Classes="plain" IsVisible="{Binding CoinJoinStateViewModel.CanNavigateToCoinjoinSettings^}">
-                <Button.Flyout>
-                  <MenuFlyout Placement="Top" IsOpen="{Binding IsMusicBoxFlyoutOpenedProxy, Mode=OneWayToSource}">
-                    <MenuItem Header="Coinjoin Settings" Command="{Binding CoinJoinStateViewModel.NavigateToSettingsCommand}">
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource settings_general_regular}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="Coordinator Settings" Command="{Binding CoinJoinStateViewModel.NavigateToCoordinatorSettingsCommand}">
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource coordinator}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="Exclude Coins" Command="{Binding CoinJoinStateViewModel.NavigateToExcludedCoinsCommand}">
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource exclude_coins}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="Coinjoin Payments" Command="{Binding CoinJoinStateViewModel.CoinJoinPaymentsCommand}">
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource embedded_payment}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                  </MenuFlyout>
-                </Button.Flyout>
-                <PathIcon Data="{StaticResource more_regular}" Opacity="0.6" />
-              </Button>
-            </StackPanel>
-            <DockPanel VerticalAlignment="Center" Width="406" IsVisible="{Binding !WalletModel.IsCoinJoinEnabled}" >
-              <Button Classes="plain" DockPanel.Dock="Right" Margin="2.5 0">
-                <Button.Content>
-                  <PathIcon Margin="3 0 0 0" Data="{StaticResource more_regular}" Opacity="0.6" />
-                </Button.Content>
-                <Button.Flyout>
-                  <MenuFlyout Placement="Top" IsOpen="{Binding IsMusicBoxFlyoutOpenedProxy, Mode=OneWayToSource}">
-                    <MenuItem Header="Coordinator Settings" Command="{Binding NavigateToCoordinatorSettingsCommand}">
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource coordinator}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                    <MenuItem Header="How do I find and set up a coordinator?" Command="{Binding CoordinatorHelpCommand}" ToolTip.Tip="{Binding FindCoordinatorLink}" >
-                      <MenuItem.Icon>
-                        <PathIcon Data="{StaticResource book_question_mark_regular}" />
-                      </MenuItem.Icon>
-                    </MenuItem>
-                  </MenuFlyout>
-                </Button.Flyout>
-              </Button>
-              <Separator Classes="vertical" DockPanel.Dock="Right" Margin="2.5 0" />
-
-              <StackPanel Spacing="4" HorizontalAlignment="Center">
-                <TextBlock TextAlignment="Center" Text="Coordinator not configured" />
-                <TextBlock TextAlignment="Center" Text="Coinjoin not available" />
-              </StackPanel>
-
+            <DockPanel LastChildFill="False">
+              <TextBlock Text="{Binding CoinJoinStateViewModel.LeftText}" DockPanel.Dock="Left" />
+              <TextBlock Text="{Binding CoinJoinStateViewModel.RightText}" DockPanel.Dock="Right" />
             </DockPanel>
-          </Panel>
+          </StackPanel>
+
+          <Separator Classes="vertical" />
+
+          <Button Classes="plain"
+                  IsVisible="{Binding CoinJoinStateViewModel.PauseVisible}"
+                  Command="{Binding CoinJoinStateViewModel.StopPauseCommand}">
+            <PathIcon Data="{StaticResource pause_regular}" />
+          </Button>
+
+          <Button Classes="plain"
+                  IsVisible="{Binding CoinJoinStateViewModel.StopVisible}"
+                  Command="{Binding CoinJoinStateViewModel.StopPauseCommand}">
+            <PathIcon Data="{StaticResource stop_regular}" />
+          </Button>
         </StackPanel>
       </Panel>
     </Border>
