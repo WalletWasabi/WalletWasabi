@@ -221,9 +221,14 @@ public static class WasabiLibGenerator
 		         (string=? "Locked" (native->string (hdpubkey-state key))))
 
 		       ;; Determine script type from keypath purpose (84' = SegWit, 86' = Taproot)
+		       ;; keypath-indexes returns the raw indexes, so hardened indexes carry
+		       ;; the hardened bit (2^31 = 2147483648) that must be stripped first.
 		       (define (hdpubkey-script key)
 		         (let* ((indexes (keypath-indexes (hdpubkey-keypath key)))
-		                (purpose (car indexes)))
+		                (raw-purpose (car indexes))
+		                (purpose (if (>= raw-purpose 2147483648)
+		                             (- raw-purpose 2147483648)
+		                             raw-purpose)))
 		           (if (= purpose 86)
 		               (hdpubkey-p2taproot key)
 		               (hdpubkey-p2wpkh-script key))))
@@ -833,7 +838,7 @@ public static class WasabiLibGenerator
 		                                             (> (coin-anonymityset c) 1)))
 		                                      (wallet-unspent-coins wallet)))
 		                (sorted (sort private-dust (lambda (a b) (< (coin-amount a) (coin-amount b)))))
-		                (smallest-3 (take 3 sorted)))
+		                (smallest-3 (take sorted 3)))
 		           (send wallet donation-address 0 fee-rate smallest-3 #t)))
 
 		       (define (send-to-self wallet coin fee-rate label taproot)

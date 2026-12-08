@@ -17,6 +17,7 @@ using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Helpers;
 using WalletWasabi.Rpc.JsonConverters;
+using WalletWasabi.Userfacing;
 using WalletWasabi.Wallets;
 
 namespace WalletWasabi.Client;
@@ -97,14 +98,28 @@ public class Scheme
 				return hdKey;
 			});
 
-		// Transaction building: wallet, address, amount (BTC), fee-rate (sat/vB), coins (list or empty), subtractFee
-		RegisterNativeFunction<Wallet, string, decimal, decimal, IEnumerable<object>, bool, object>("build-tx",
+		// Transaction building: wallet, address, amount (BTC, 0 = send all remaining), fee-rate (sat/vB), coins (list or '()), subtractFee
+		RegisterNativeFunction<Wallet, string, decimal, decimal, object, bool, object>("build-tx",
 			(wallet, addressStr, amountBtc, feeRateSatPerVb, coins, subtractFee) =>
 			{
-				var address = BitcoinAddress.Create(addressStr, global.Network);
+				if (amountBtc < 0)
+				{
+					throw new ArgumentOutOfRangeException(nameof(amountBtc), "Amount cannot be negative. Use 0 to send all remaining.");
+				}
+				if (amountBtc == 0 && !subtractFee)
+				{
+					throw new ArgumentException("When amount is 0 (send all remaining) subtract-fee must be #t.");
+				}
+
 				var feeRate = new FeeRate(feeRateSatPerVb);
 
-				var coinsList = coins.ToList();
+				// An empty scheme list '() is converted to #f, a non-empty one to an IEnumerable.
+				var coinsList = coins is IEnumerable<object> cs ? cs.ToList() : [];
+				if (amountBtc == 0 && coinsList.Count == 0)
+				{
+					throw new ArgumentException("Send all remaining requires an explicit, non-empty coin list.");
+				}
+
 				IEnumerable<OutPoint>? allowedInputs = null;
 				if (coinsList.Count > 0)
 				{
@@ -118,30 +133,35 @@ public class Scheme
 					});
 				}
 
-				PaymentIntent payment;
-				if (amountBtc <= 0)
+				var moneyRequest = amountBtc == 0
+					? MoneyRequest.CreateAllRemaining(subtractFee: true)
+					: MoneyRequest.Create(Money.Coins(amountBtc), subtractFee);
+
+				var payment = ParseAddress(addressStr, global.Network) switch
 				{
-					// Send all remaining (no change)
-					payment = new PaymentIntent(address.ScriptPubKey, MoneyRequest.CreateAllRemaining(subtractFee: true));
-				}
-				else
-				{
-					payment = new PaymentIntent(address.ScriptPubKey, Money.Coins(amountBtc), subtractFee);
-				}
+					Address.Bitcoin bitcoin => new PaymentIntent(bitcoin.Address.ScriptPubKey, moneyRequest),
+					Address.SilentPayment silentPayment => new PaymentIntent(silentPayment.Address, moneyRequest),
+					var other => throw new ArgumentException($"Unsupported address type '{other.GetType().Name}'.")
+				};
 
 				var result = wallet.BuildTransaction(
-					wallet.Password,
 					payment,
 					FeeStrategy.CreateFromFeeRate(feeRate),
 					allowUnconfirmed: true,
 					allowedInputs: allowedInputs);
 
-				return result.Transaction;
+				// Sign the transaction if wallet has a key chain (not watch-only)
+				return wallet.KeyChain is { } signer ? result.Sign(signer).Transaction : result.Transaction;
 			});
 
-		// Parse an address
+		// Parse an address (Bitcoin address, silent payment address or BIP21 URI)
 		RegisterNativeFunction<string>("parse-address",
-			addressStr => BitcoinAddress.Create(addressStr, global.Network));
+			addressStr => ParseAddress(addressStr, global.Network) switch
+			{
+				Address.Bitcoin bitcoin => (object)bitcoin.Address,
+				Address.SilentPayment silentPayment => silentPayment.Address,
+				var other => other
+			});
 
 		// Get address from HdPubKey
 		RegisterNativeFunction<HdPubKey>("hdpubkey->address",
@@ -237,6 +257,18 @@ public class Scheme
 		}, 7));
 	}
 
+	private static Address ParseAddress(string addressStr, Network network)
+	{
+		var result = AddressParser.Parse(addressStr, network);
+		if (!result.IsOk)
+		{
+			throw new ArgumentException(result.Error);
+		}
+
+		// Unwrap BIP21 URIs to the inner address.
+		return result.Value is Address.Bip21Uri bip21 ? bip21.Address : result.Value;
+	}
+
 	private Value ConvertNativeToScheme(object? obj, int depth)
 	{
 		if (depth++ >= 5)
@@ -319,7 +351,10 @@ public class Scheme
 	public async Task<Value> ExecuteAsync(string prg)
 	{
 		await InitializeAsync().ConfigureAwait(false);
-		var result = Interpreter.Run(prg, _env);
+
+		// Run on the thread pool so slow native calls (e.g. broadcasting a tx over Tor)
+		// cannot block the caller's thread (the UI thread in the GUI console).
+		var result = await Task.Run(() => Interpreter.Run(prg, _env)).ConfigureAwait(false);
 		return result;
 	}
 
@@ -339,16 +374,14 @@ public class Scheme
 		var appSchemeDir = Path.Combine(EnvironmentHelpers.GetFullBaseDirectory(), "Scheme");
 		string[] libraryFiles = ["Stdlib.scm"];
 
+		// Library files are always overwritten so upgrades ship the latest versions.
+		// User scripts in the same directory are left untouched.
 		foreach (var fileName in libraryFiles)
 		{
-			var targetPath = Path.Combine(scriptsDir, fileName);
-			if (!File.Exists(targetPath))
+			var sourcePath = Path.Combine(appSchemeDir, fileName);
+			if (File.Exists(sourcePath))
 			{
-				var sourcePath = Path.Combine(appSchemeDir, fileName);
-				if (File.Exists(sourcePath))
-				{
-					File.Copy(sourcePath, targetPath);
-				}
+				File.Copy(sourcePath, Path.Combine(scriptsDir, fileName), overwrite: true);
 			}
 		}
 
