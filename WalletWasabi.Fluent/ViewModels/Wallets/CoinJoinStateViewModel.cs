@@ -45,6 +45,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	private const string OnlyImmatureCoinsAvailableMessage = "Only immature funds are available";
 	private const string OnlyExcludedCoinsAvailableMessage = "Only excluded funds are available";
 	private const string CoordinatorLiedMessage = "Coordinator lied and might be malicious!";
+	private const string CoordinatorBannedMessage = "Coordinator is banned due to misbehavior";
 
 	private readonly IWalletModel _wallet;
 	private readonly Wallet _walletInstance;
@@ -403,6 +404,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 					CoinjoinError.MiningFeeRateTooHigh => CoinjoinMiningFeeRateTooHighMessage,
 					CoinjoinError.MinInputCountTooLow => MinInputCountTooLowMessage,
 					CoinjoinError.CoordinatorLiedAboutInputs => CoordinatorLiedMessage,
+					CoinjoinError.CoordinatorBanned => CoordinatorBannedMessage,
 					_ => GeneralErrorMessage
 				};
 
