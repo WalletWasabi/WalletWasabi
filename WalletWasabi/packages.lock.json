@@ -44,16 +44,13 @@
           "Newtonsoft.Json": "13.0.4"
         }
       },
-      "NNostr.Client": {
+      "Nostra.CSharp": {
         "type": "Direct",
-        "requested": "[0.0.55, )",
-        "resolved": "0.0.55",
-        "contentHash": "Vd6qx0FoYWt54e9HLqUXbJq3iEphRYYLB3PJnp+y+3wyvdg5bi0G5qd+DTTx/mlglKAWvDT9H+GFhRvubwLbMQ==",
+        "requested": "[0.0.7, )",
+        "resolved": "0.0.7",
+        "contentHash": "I9vOzbwKg21V4DcsohuShT+rd/AlYZWq03w9wTfxHa3aKp381SKJRlNm1+pL2OOK4+6TsudIvO5VfaH/rDHQww==",
         "dependencies": {
-          "LibChaCha20": "1.0.1",
-          "LinqKit.Core": "1.2.5",
-          "NBitcoin.Secp256k1": "3.1.6",
-          "System.Interactive.Async": "6.0.1"
+          "Nostra": "0.0.7"
         }
       },
       "System.Linq.Async": {
@@ -74,15 +71,23 @@
           "NBitcoin.Secp256k1": "3.1.0"
         }
       },
+      "Fable.Core": {
+        "type": "Transitive",
+        "resolved": "3.1.6",
+        "contentHash": "w6M1F0zoLk4kTFc1Lx6x1Ft6BD3QwRe0eaLiinAqbjVkcF+iK+NiXGJO+a6q9RAF9NCg0vI48Xku7aNeqG4JVw==",
+        "dependencies": {
+          "FSharp.Core": "4.7.1"
+        }
+      },
+      "FSharp.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.102",
+        "contentHash": "umz5pbtOvL/F9U5sibhREzZT2ewAs//nRTMwj8XcOOjMdOP828tipLpEhb2fZNijhiyikJ6Nr/dsMc/lj58W9w=="
+      },
       "LibChaCha20": {
         "type": "Transitive",
         "resolved": "1.0.1",
         "contentHash": "pLKTZWVPKf5vd1MthOCph/p7iR3DM8PQOeBLe7e5VGXVqju4GOWT+JAgKReQ+7sWU4HDC+hJF/Thrj08YFkugg=="
-      },
-      "LinqKit.Core": {
-        "type": "Transitive",
-        "resolved": "1.2.5",
-        "contentHash": "+5UKyagtVX33TSeOGorYzDXus/ypAISfM7HFfrix4BEmuuGF+nhSjf8P9csejLQ79ny5ms33M5/lQ2SkwC0Jxw=="
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
@@ -137,13 +142,24 @@
       },
       "NBitcoin.Secp256k1": {
         "type": "Transitive",
-        "resolved": "3.1.6",
-        "contentHash": "Ao9jN/16lhQoI0aMdUxgiEfuyFdg2nd2SdinqqEFuCyYl1NH6upa++Tp0wbXHTr6jf7klXh3wjmsX+ArzliZRQ=="
+        "resolved": "3.1.0",
+        "contentHash": "DVJbhT1plnBqPNnl5MNW1Aw5DCdfQ7MwlcL6PKcBIWPlQUO4T1FZRC4g2Axp9fd40eDKkyhq9MHlN9EeO09sGw=="
       },
       "Newtonsoft.Json": {
         "type": "Transitive",
         "resolved": "13.0.4",
         "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
+      },
+      "Nostra": {
+        "type": "Transitive",
+        "resolved": "0.0.7",
+        "contentHash": "anOx8eoAZmn6RaJ166u54XuJU2txCFhin+WELYgoePCB1wlvygsp1LPFsT/Im9N3EIW3gwWvY6kp4DnGOVi8mw==",
+        "dependencies": {
+          "FSharp.Core": "10.0.102",
+          "LibChaCha20": "1.0.1",
+          "NBitcoin.Secp256k1": "3.1.0",
+          "Thoth.Json.Net": "12.0.0"
+        }
       },
       "SQLite": {
         "type": "Transitive",
@@ -184,6 +200,16 @@
         "type": "Transitive",
         "resolved": "7.0.1",
         "contentHash": "oL1iox7sAJL8i+muGzVMQjDB0axQgOoT5CkwYdap8cQJMkWDWMRErNqhOcZkn31+aKr/uCfgMEdhUARCU4G7gg=="
+      },
+      "Thoth.Json.Net": {
+        "type": "Transitive",
+        "resolved": "12.0.0",
+        "contentHash": "n2YyONYdWCFS4Pu7wrqgV/l5tPuN+t3gxEfs/2RwqCiQkRnbgKs9dK61zHeZS5YganAoFbxLSwbaNL7SvSrS9g==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "3.1.6",
+          "Newtonsoft.Json": "13.0.1"
+        }
       }
     }
   }

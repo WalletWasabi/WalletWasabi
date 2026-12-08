@@ -1,3 +1,4 @@
+using System.Net;
 using Nostra.CSharp;
 using static Nostra.Client;
 using RelayClient = Nostra.Client.RelayClient;
@@ -23,17 +24,19 @@ public interface INostrClient : IDisposable
 public class CompositeNostrClient : INostrClient
 {
 	private readonly Uri[] _relayUris;
+	private readonly IWebProxy? _proxy;
 	private readonly List<(Uri Uri, RelayClient Client)> _connectedClients = new();
 
 	public int ConnectedCount => _connectedClients.Count;
 
-	public CompositeNostrClient(Uri[] relays)
+	public CompositeNostrClient(Uri[] relays, IWebProxy? proxy = null)
 	{
 		if (relays.Length == 0)
 		{
 			throw new ArgumentException("At least one relay is required.", nameof(relays));
 		}
 		_relayUris = relays;
+		_proxy = proxy;
 	}
 
 	public async Task ConnectAsync(CancellationToken cancellationToken)
@@ -42,7 +45,9 @@ public class CompositeNostrClient : INostrClient
 		{
 			try
 			{
-				var client = await ConnectToRelayAsync(uri).ConfigureAwait(false);
+				var client = _proxy is not null
+					? await ConnectToRelayWithProxyAsync(uri, _proxy).ConfigureAwait(false)
+					: await ConnectToRelayAsync(uri).ConfigureAwait(false);
 				return Result<(Uri, RelayClient), Exception>.Ok((uri, client));
 			}
 			catch (Exception ex)

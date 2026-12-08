@@ -15,11 +15,21 @@ public static class NostrClientFactory
 		};
 	}
 
-	public static INostrClient Create(Uri[] relays, EndPoint? proxyEndpoint)
+	public static INostrClient Create(Uri[] relays, EndPoint proxyEndpoint)
 	{
-		// TODO: Implement proxy support once Nostra library adds it
-		// For now, proxy parameter is ignored
-		return Create(relays);
+		if (relays.Length == 0)
+		{
+			throw new ArgumentException("At least one relay is required.", nameof(relays));
+		}
+
+		var proxy = proxyEndpoint switch
+		{
+			IPEndPoint endpoint => new WebProxy($"socks5://{endpoint.Address}:{endpoint.Port}"),
+			DnsEndPoint endpoint => new WebProxy($"socks5://{endpoint.Host}:{endpoint.Port}"),
+			_ => throw new ArgumentException("Endpoint type is not supported.")
+		};
+
+		return new CompositeNostrClient(relays, proxy);
 	}
 }
 
