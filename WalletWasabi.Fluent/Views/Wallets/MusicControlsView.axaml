@@ -39,7 +39,7 @@
             BorderThickness="1,1,1,0">
       <Panel>
         <Panel Background="{DynamicResource TileRegionColor}" Opacity="0.35" />
-        <StackPanel Margin="10 5" Orientation="Horizontal" Spacing="20">
+        <StackPanel Margin="10 5 20 5" Orientation="Horizontal" Spacing="20">
           <StackPanel.Styles>
             <Style Selector="Button:disabled PathIcon">
               <Setter Property="Foreground" Value="{DynamicResource TextControlForegroundDisabled}" />
