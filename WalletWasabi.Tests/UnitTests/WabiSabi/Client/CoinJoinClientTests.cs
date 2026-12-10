@@ -93,7 +93,7 @@ public class CoinJoinClientTests
 		// Act: Invoke the ProceedWithSigningStateAsync method
 		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 		var signingTask = coinJoinClient.ProceedWithSigningStateAsync(
-			round.Id, [aliceClient], [victimOutput], timeout.Token);
+			round.Id, [aliceClient], [victimOutput], [victimCoin.Coin, coordinatorCoin.Coin], timeout.Token);
 
 		// Deliver the coordinator's two-input signing state to the awaiting client
 		roundStateUpdater.Update();

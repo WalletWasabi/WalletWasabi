@@ -54,7 +54,7 @@ public class RoundStateUpdaterTests
 			RoundStateResponseBuilder(roundState1 with { Phase = Phase.InputRegistration }),
 			RoundStateResponseBuilder(roundState1 with { Phase = Phase.OutputRegistration, CoinjoinState = roundState1.CoinjoinState.GetStateFrom(1)}),
 			RoundStateResponseBuilder(roundState1 with { Phase = Phase.OutputRegistration, CoinjoinState = roundState1.CoinjoinState.GetStateFrom(2)}, roundState2 with { Phase = Phase.InputRegistration }),
-			RoundStateResponseBuilder(roundState2 with { Phase = Phase.OutputRegistration }),
+			RoundStateResponseBuilder(roundState2 with { Phase = Phase.OutputRegistration, CoinjoinState = roundState2.CoinjoinState.GetStateFrom(1) }),
 			RoundStateResponseBuilder()
 		]);
 		var apiClient = new WabiSabiHttpApiClient("identity", mockHttpClientFactory);
@@ -134,7 +134,7 @@ public class RoundStateUpdaterTests
 			() => throw new OperationCanceledException(),
 			() => throw new InvalidOperationException(),
 			() => throw new HttpRequestException(),
-			RoundStateResponseBuilder(roundState with {Phase = Phase.OutputRegistration}),
+			RoundStateResponseBuilder(roundState with {Phase = Phase.OutputRegistration, CoinjoinState = roundState.CoinjoinState.GetStateFrom(1)}),
 			RoundStateResponseBuilder()
 		]);
 		var apiClient = new WabiSabiHttpApiClient("identity", mockHttpClientFactory);
@@ -184,7 +184,7 @@ public class RoundStateUpdaterTests
 			() => throw new OperationCanceledException(),
 			() => throw new InvalidOperationException(),
 			() => throw new HttpRequestException(),
-			RoundStateResponseBuilder(roundState with {Phase = Phase.Ended}),
+			RoundStateResponseBuilder(roundState with {Phase = Phase.Ended, CoinjoinState = roundState.CoinjoinState.GetStateFrom(1)}),
 			RoundStateResponseBuilder()
 		]);
 		var apiClient = new WabiSabiHttpApiClient("identity", mockHttpClientFactory);
