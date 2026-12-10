@@ -43,8 +43,8 @@ public static class InputVerifiers
 				if (getTxOutResponse is null)
 				{
 					throw new CoinJoinClientException(
-						CoinjoinError.CoordinatorLiedAboutInputs,
-						$"UTXO {coinToVerify.Outpoint} does not exist or is already spent. The coordinator may be malicious.");
+						CoinjoinError.InputSpentOrMissing,
+						$"UTXO {coinToVerify.Outpoint} does not exist or is already spent.");
 				}
 
 				if (getTxOutResponse.TxOut.ScriptPubKey != coinToVerify.TxOut.ScriptPubKey)
