@@ -499,6 +499,20 @@ public class KeyManager
 		}
 	}
 
+	/// <summary>
+	/// Forgets the master key and passphrase hash cached by <see cref="GetMasterExtKey(string)"/>.
+	/// The next call decrypts the master key from the wallet file again.
+	/// </summary>
+	public void ClearCachedMasterKey()
+	{
+		if (MasterKeyAndPasswordHash is { PasswordHash: var passwordHash })
+		{
+			CryptographicOperations.ZeroMemory(passwordHash);
+		}
+
+		MasterKeyAndPasswordHash = null;
+	}
+
 	private void DeriveTaprootExtPubKey(ExtKey extKey)
 	{
 		if (TaprootExtPubKey is null)
