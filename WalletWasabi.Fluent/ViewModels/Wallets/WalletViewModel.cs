@@ -4,7 +4,6 @@ using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using NBitcoin;
@@ -31,25 +30,16 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 	[AutoNotify(SetterModifier = AccessModifier.Protected)] private bool _isCoinJoining;
 
 	[AutoNotify(SetterModifier = AccessModifier.Protected)] private bool _isLoading;
-	[AutoNotify] private bool _isPointerOver;
 	[AutoNotify] private bool _isSelected;
 	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _isSendButtonVisible;
 	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _isDonateButtonVisible;
+	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _isCoinJoinButtonVisible;
 
 	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _isWalletBalanceZero;
-	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _areAllCoinsPrivate;
-	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _hasMusicBoxBeenDisplayed;
-	[AutoNotify] private bool _isMusicBoxFlyoutDisplayed;
+	[AutoNotify(SetterModifier = AccessModifier.Private)] private bool _isCoinjoinActive;
 
 	[AutoNotify] private ICommand _defaultReceiveCommand;
 	[AutoNotify] private ICommand _defaultSendCommand;
-
-	// This proxy fixes a stack overflow bug in Avalonia
-	public bool IsMusicBoxFlyoutOpenedProxy
-	{
-		get => IsMusicBoxFlyoutDisplayed;
-		set => IsMusicBoxFlyoutDisplayed = value;
-	}
 
 	private string _title = "";
 	[AutoNotify(SetterModifier = AccessModifier.Protected)] private bool _loaded;
@@ -91,37 +81,10 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 		 this.WhenAnyValue(x => x.IsSendButtonVisible)
 			 .Subscribe(_ => IsDonateButtonVisible = IsSendButtonVisible && WalletModel.Network == Network.Main);
 
-		 WalletModel.Privacy.IsWalletPrivate
-			 .BindTo(this, x => x.AreAllCoinsPrivate);
-
 		 IsMusicBoxVisible = this.WhenAnyValue(
-			 x => x.HasMusicBoxBeenDisplayed,
 			 x => x.IsSelected,
-			 x => x.IsWalletBalanceZero,
-			 x => x.AreAllCoinsPrivate,
-			 x => x.IsPointerOver,
-			 x => x.IsMusicBoxFlyoutDisplayed,
-			 (hasBeenDisplayed, isSelected, hasNoBalance, areAllCoinsPrivate, isPointerOver, isMusicBoxFlyoutDisplayed) =>
-			 {
-				 if (!hasBeenDisplayed)
-				 {
-					 if (!WalletModel.IsCoinJoinEnabled)
-					 {
-						 // If there is no coordinator configured and it's the first time, display MusicBox even without pointer over
-						 Task.Run(() => DelaySwitchHasMusicBoxBeenDisplayedAsync(CancellationToken.None));
-						 return isSelected && !WalletModel.IsCoinJoinEnabled;
-					 }
-
-					 HasMusicBoxBeenDisplayed = true;
-				 }
-
-				 if (!WalletModel.IsCoinJoinEnabled)
-				 {
-					 return isSelected && !WalletModel.IsCoinJoinEnabled && (isPointerOver || isMusicBoxFlyoutDisplayed);
-				 }
-
-				 return isSelected && !hasNoBalance && !WalletModel.IsWatchOnlyWallet;
-			 });
+			 x => x.IsCoinjoinActive,
+			 (isSelected, isCoinjoinActive) => isSelected && isCoinjoinActive && !WalletModel.IsWatchOnlyWallet);
 
 
 		SendCommand = ReactiveCommand.Create(() => Navigate().To().Send(walletModel, new SendFlowModel(wallet, walletModel)));
@@ -171,8 +134,18 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 		WalletCoinsCommand = ReactiveCommand.Create(() => Navigate(NavigationTarget.DialogScreen).To().WalletCoins(WalletModel));
 
 		CoinJoinStateViewModel = WalletModel.IsCoinJoinEnabled
-			? new CoinJoinStateViewModel(uiContext, WalletModel, Wallet, WalletModel.Coinjoin!, Settings)
+			? new CoinJoinStateViewModel(uiContext, WalletModel, Wallet, WalletModel.Coinjoin!)
 			: null;
+
+		CoinJoinStateViewModel?.WhenAnyValue(x => x.IsCoinjoinActive)
+			.BindTo(this, x => x.IsCoinjoinActive);
+
+		// Coinjoin is not available for watch-only and hardware wallets, see CoinJoinStateViewModel.
+		IsCoinJoinButtonVisible = !WalletModel.IsWatchOnlyWallet && !WalletModel.IsHardwareWallet;
+
+		CoinJoinCommand = ReactiveCommand.Create(
+			() => Navigate(NavigationTarget.DialogScreen).To().CoinJoinDialog(WalletModel, Wallet, CoinJoinStateViewModel, Settings.WalletCoinJoinSettings),
+			Observable.Return(IsCoinJoinButtonVisible));
 
 		CoinJoinPaymentsCommand = ReactiveCommand.Create(() => Navigate(NavigationTarget.DialogScreen).To().CoinJoinPayments(WalletModel, Wallet));
 
@@ -184,6 +157,11 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 				.Subscribe();
 		}
 
+		var coinjoinSearchItem = CreateCoinJoinItem();
+		this.WhenAnyValue(x => x.IsCoinJoinButtonVisible, x => x.IsSelected, (x, y) => x && y)
+			.Do(shouldAdd => UiContext.EditableSearchSource.Toggle(coinjoinSearchItem, shouldAdd))
+			.Subscribe();
+
 		NavigateToCoordinatorSettingsCommand = ReactiveCommand.CreateFromTask(async () =>
 		{
 			if (UiContext.MainViewModel is { } mainViewModel)
@@ -191,8 +169,6 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 				await mainViewModel.SettingsPage.ActivateCoordinatorTabAsync();
 			}
 		});
-
-		CoordinatorHelpCommand = ReactiveCommand.CreateFromTask(() => UiContext.OpenBrowserAsync("https://docs.wasabiwallet.io/FAQ/FAQ-UseWasabi.html#how-do-i-find-a-coordinator"));
 
 		NavigateToExcludedCoinsCommand = ReactiveCommand.Create(() => UiContext.Navigate().To().ExcludedCoins(WalletModel));
 
@@ -247,11 +223,11 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 
 	public ICommand CoinJoinSettingsCommand { get; private set; }
 
+	public ICommand CoinJoinCommand { get; private set; }
+
 	public ICommand CoinJoinPaymentsCommand { get; private set; }
 
 	public ICommand NavigateToCoordinatorSettingsCommand { get; }
-
-	public ICommand CoordinatorHelpCommand { get; }
 
 	public ICommand NavigateToExcludedCoinsCommand { get; }
 
@@ -315,6 +291,11 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 		return new ActionableItem("Donate", "Donate to The Wasabi Wallet Developers", () => { DonateCommand.ExecuteIfCan(); return Task.CompletedTask; }, "Wallet", new[] { "Wallet", "Send", "Action", "Donate" }) { Icon = "gift", IsDefault = true, Priority = 4 };
 	}
 
+	private ISearchItem CreateCoinJoinItem()
+	{
+		return new ActionableItem("Coinjoin", "Start a coinjoin, queue payments and pick coins", () => { CoinJoinCommand.ExecuteIfCan(); return Task.CompletedTask; }, "Wallet", new[] { "Wallet", "Coinjoin", "Privacy", "Mix", "Action" }) { Icon = "wallet_action_coinjoin", IsDefault = true, Priority = 2 };
+	}
+
 	private ISearchItem CreateCoinJoinPaymentsItem()
 	{
 		return new ActionableItem("Coinjoin Payments", "Manage queued coinjoin payments", () => { CoinJoinPaymentsCommand.ExecuteIfCan(); return Task.CompletedTask; }, "Wallet", new[] { "Wallet", "Coinjoin", "Payments", "Send", "Batch" }) { Icon = "embedded_payment", IsDefault = true, Priority = 3 };
@@ -323,11 +304,6 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 	private IEnumerable<ActivatableViewModel> GetTiles()
 	{
 		yield return new WalletBalanceTileViewModel(UiContext, WalletModel.Balances);
-
-		if (!IsWatchOnly)
-		{
-			yield return new PrivacyControlTileViewModel(UiContext, WalletModel);
-		}
 
 		yield return new BtcPriceTileViewModel(UiContext, UiContext.AmountProvider);
 	}
@@ -340,11 +316,5 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 		}
 
 		return true;
-	}
-
-	private async Task DelaySwitchHasMusicBoxBeenDisplayedAsync(CancellationToken cancellationToken)
-	{
-		await Task.Delay(10000, cancellationToken);
-		HasMusicBoxBeenDisplayed = true;
 	}
 }

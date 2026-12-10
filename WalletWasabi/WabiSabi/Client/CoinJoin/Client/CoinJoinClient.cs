@@ -784,8 +784,8 @@ public class CoinJoinClient
 				if (!restrictions.PreviousRoundSignedCoins.Any(c => c.Outpoint == inputCoin.Outpoint))
 				{
 					// Blame rounds must contain only coins that were in the previous round. If a coin is not whitelisted, it means that the coordinator is trying to cheat.
-					Logger.LogWarning(FormatLog($"Coin '{inputCoin.Outpoint}' is not whitelisted for this round. Is coordinator cheating?", roundState));
-					throw new InvalidOperationException($"Round ({roundState.Id}) contains coin '{inputCoin.Outpoint}' that is not allowed.");
+					Logger.LogWarning(FormatLog($"Coin '{inputCoin.Outpoint}' is not whitelisted for this round. Coordinator is cheating.", roundState));
+					throw new CoinJoinClientException(CoinjoinError.CoordinatorMisbehavior, $"Round ({roundState.Id}) contains coin '{inputCoin.Outpoint}' that is not allowed.");
 				}
 			}
 		}
@@ -944,32 +944,33 @@ public class CoinJoinClient
 		}
 
 		var allMyInputsArePresent = alicesInTransaction.Length == registeredAliceClients.Length;
-		var mustSignAllInputs = allMyInputsArePresent && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs && !isCoordinatorTakingExtraFees;
-		if (!mustSignAllInputs)
+		var isCoordinatorMisbehaving = !allMyInputsArePresent || isCoordinatorTakingExtraFees;
+		var shouldSign = !isCoordinatorMisbehaving && allMyOutputsArePresent && !isItForbiddenSoloCoinjoining && !hasTooFewInputs;
+
+		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
+
+		if (!shouldSign)
 		{
-			Logger.LogInfo(FormatLog("A subset of inputs will be signed.", roundState));
+			if (isCoordinatorMisbehaving)
+			{
+				Logger.LogWarning(FormatLog("Coordinator misbehavior detected, refusing to sign.", roundState));
+				CoinJoinClientProgress.SafeInvoke(this, new CoordinatorBanned(_coinJoinConfiguration.CoordinatorUri));
+			}
+			else
+			{
+				Logger.LogInfo(FormatLog("Refusing to sign due to coinjoin configuration constraints.", roundState));
+			}
+			return (unsignedTx, []);
 		}
 
-		// Send signature.
 		var combinedToken = linkedCts.Token;
-		var alicesToSign = mustSignAllInputs || alicesInTransaction.IsEmpty
-			? alicesInTransaction
-			: alicesInTransaction.RemoveAt(_secureRandom.GetInt(0, alicesInTransaction.Length));
-
 		var delayBeforeSigning = TimeSpan.FromSeconds(roundState.CoinjoinState.Parameters.DelayTransactionSigning ? 50 : 0);
 		var signingStateStartTime = DateTimeOffset.UtcNow + delayBeforeSigning;
 
-		// Once our last witness reaches the coordinator it can broadcast the transaction, whether or not
-		// we get to know it: the response can be lost, the round can be cancelled, the app can be closed.
-		// So the payments have to leave the in-progress state.
-		var unsignedTx = unsignedPsbt.GetGlobalTransaction();
-		if (mustSignAllInputs)
-		{
-			CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
-		}
+		CoinJoinClientProgress.SafeInvoke(this, new TransactionSigned(unsignedTx.GetHash(), unsignedTx.Inputs.Select(i => i.PrevOut).ToImmutableArray()));
 
-		var signingResult = await SignTransactionAsync(alicesToSign, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
-		var alicesThatSigned = signingResult.Match(_ => alicesToSign, failure => failure.AliceClientsThatSigned);
+		var signingResult = await SignTransactionAsync(alicesInTransaction, unsignedPsbt, signingStateStartTime, signingStateEndTime, combinedToken).ConfigureAwait(false);
+		var alicesThatSigned = signingResult.Match(_ => alicesInTransaction, failure => failure.AliceClientsThatSigned);
 		Logger.LogInfo(FormatLog($"{alicesThatSigned.Length} out of {registeredAliceClients.Length} of your Alices have signed the coinjoin transaction.", roundState));
 
 		return (unsignedTx, alicesThatSigned);

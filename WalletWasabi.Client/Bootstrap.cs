@@ -9,10 +9,15 @@ using NBitcoin;
 using NBitcoin.JsonConverters;
 using Newtonsoft.Json;
 using NScheme;
+using WalletWasabi.Blockchain.Analysis.Clustering;
+using WalletWasabi.Blockchain.Keys;
+using WalletWasabi.Blockchain.TransactionBuilding;
+using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Helpers;
 using WalletWasabi.Rpc.JsonConverters;
+using WalletWasabi.Userfacing;
 using WalletWasabi.Wallets;
 
 namespace WalletWasabi.Client;
@@ -68,7 +73,11 @@ public class Scheme
 		RegisterNativeFunction("tor-running?", () => global.Status.IsTorRunning);
 		RegisterNativeFunction("tor-settings", () => global.TorSettings);
 		RegisterNativeFunction("onion-service-uri", () => global.OnionServiceUri?.ToString() ?? "");
-		//RegisterNativeFunction<SmartTransaction>("broadcast-tx", tx => global.TransactionBroadcaster.SendTransactionAsync(tx));
+		RegisterNativeFunction<SmartTransaction>("broadcast-tx", tx =>
+		{
+			global.TransactionBroadcaster.SendTransactionAsync(tx).GetAwaiter().GetResult();
+			return tx;
+		});
 		RegisterNativeFunction("connected-nodes", () => global.GetNodes());
 		RegisterNativeFunction<Wallet>("__start_wallet", w =>
 		{
@@ -79,6 +88,84 @@ public class Scheme
 		RegisterNativeFunction<string, Closure>("on",
 			(eventName, func) => SubscribeEvent(global, eventName, func));
 		RegisterNativeAction<object>("display", o => OnDisplay?.Invoke(o?.ToString() ?? ""));
+
+		// Address generation functions
+		RegisterNativeFunction<Wallet, string, bool, object>("generate-address",
+			(wallet, label, taproot) =>
+			{
+				var scriptType = taproot ? ScriptPubKeyType.TaprootBIP86 : ScriptPubKeyType.Segwit;
+				var hdKey = wallet.KeyManager.GetNextReceiveKey(new LabelsArray(label), scriptType);
+				return hdKey;
+			});
+
+		// Transaction building: wallet, address, amount (BTC, 0 = send all remaining), fee-rate (sat/vB), coins (list or '()), subtractFee
+		RegisterNativeFunction<Wallet, string, decimal, decimal, object, bool, object>("build-tx",
+			(wallet, addressStr, amountBtc, feeRateSatPerVb, coins, subtractFee) =>
+			{
+				if (amountBtc < 0)
+				{
+					throw new ArgumentOutOfRangeException(nameof(amountBtc), "Amount cannot be negative. Use 0 to send all remaining.");
+				}
+				if (amountBtc == 0 && !subtractFee)
+				{
+					throw new ArgumentException("When amount is 0 (send all remaining) subtract-fee must be #t.");
+				}
+
+				var feeRate = new FeeRate(feeRateSatPerVb);
+
+				// An empty scheme list '() is converted to #f, a non-empty one to an IEnumerable.
+				var coinsList = coins is IEnumerable<object> cs ? cs.ToList() : [];
+				if (amountBtc == 0 && coinsList.Count == 0)
+				{
+					throw new ArgumentException("Send all remaining requires an explicit, non-empty coin list.");
+				}
+
+				IEnumerable<OutPoint>? allowedInputs = null;
+				if (coinsList.Count > 0)
+				{
+					allowedInputs = coinsList.Select(c =>
+					{
+						if (c is SmartCoin smartCoin)
+						{
+							return smartCoin.Outpoint;
+						}
+						throw new ArgumentException($"Expected SmartCoin but got {c.GetType().Name}");
+					});
+				}
+
+				var moneyRequest = amountBtc == 0
+					? MoneyRequest.CreateAllRemaining(subtractFee: true)
+					: MoneyRequest.Create(Money.Coins(amountBtc), subtractFee);
+
+				var payment = ParseAddress(addressStr, global.Network) switch
+				{
+					Address.Bitcoin bitcoin => new PaymentIntent(bitcoin.Address.ScriptPubKey, moneyRequest),
+					Address.SilentPayment silentPayment => new PaymentIntent(silentPayment.Address, moneyRequest),
+					var other => throw new ArgumentException($"Unsupported address type '{other.GetType().Name}'.")
+				};
+
+				var result = wallet.BuildTransaction(
+					payment,
+					FeeStrategy.CreateFromFeeRate(feeRate),
+					allowUnconfirmed: true,
+					allowedInputs: allowedInputs);
+
+				// Sign the transaction if wallet has a key chain (not watch-only)
+				return wallet.KeyChain is { } signer ? result.Sign(signer).Transaction : result.Transaction;
+			});
+
+		// Parse an address (Bitcoin address, silent payment address or BIP21 URI)
+		RegisterNativeFunction<string>("parse-address",
+			addressStr => ParseAddress(addressStr, global.Network) switch
+			{
+				Address.Bitcoin bitcoin => (object)bitcoin.Address,
+				Address.SilentPayment silentPayment => silentPayment.Address,
+				var other => other
+			});
+
+		// Get address from HdPubKey
+		RegisterNativeFunction<HdPubKey>("hdpubkey->address",
+			key => key.GetAddress(global.Network));
 
 		_defaultJsonSerializerSettings = CreateJsonSerializerSettings(global.Network);
 	}
@@ -115,6 +202,71 @@ public class Scheme
 			var param1 = ConvertSchemeToNative(args[1]);
 			return ConvertNativeToScheme(fn((T0)param0, (T1)param1), 0);
 		}, 2));
+	}
+
+	private void RegisterNativeFunction<T0, T1, T2, TResult>(string name, Func<T0, T1, T2, TResult> fn)
+	{
+		_env.Define(name, new Primitive(name, args =>
+		{
+			var param0 = ConvertSchemeToNative(args[0]);
+			var param1 = ConvertSchemeToNative(args[1]);
+			var param2 = ConvertSchemeToNative(args[2]);
+			return ConvertNativeToScheme(fn((T0)param0, (T1)param1, (T2)param2)!, 0);
+		}, 3));
+	}
+
+	private void RegisterNativeFunction<T0, T1, T2, T3, T4, TResult>(string name, Func<T0, T1, T2, T3, T4, TResult> fn)
+	{
+		_env.Define(name, new Primitive(name, args =>
+		{
+			var param0 = ConvertSchemeToNative(args[0]);
+			var param1 = ConvertSchemeToNative(args[1]);
+			var param2 = ConvertSchemeToNative(args[2]);
+			var param3 = ConvertSchemeToNative(args[3]);
+			var param4 = ConvertSchemeToNative(args[4]);
+			return ConvertNativeToScheme(fn((T0)param0, (T1)param1, (T2)param2, (T3)param3, (T4)param4)!, 0);
+		}, 5));
+	}
+
+	private void RegisterNativeFunction<T0, T1, T2, T3, T4, T5, TResult>(string name, Func<T0, T1, T2, T3, T4, T5, TResult> fn)
+	{
+		_env.Define(name, new Primitive(name, args =>
+		{
+			var param0 = ConvertSchemeToNative(args[0]);
+			var param1 = ConvertSchemeToNative(args[1]);
+			var param2 = ConvertSchemeToNative(args[2]);
+			var param3 = ConvertSchemeToNative(args[3]);
+			var param4 = ConvertSchemeToNative(args[4]);
+			var param5 = ConvertSchemeToNative(args[5]);
+			return ConvertNativeToScheme(fn((T0)param0, (T1)param1, (T2)param2, (T3)param3, (T4)param4, (T5)param5)!, 0);
+		}, 6));
+	}
+
+	private void RegisterNativeFunction<T0, T1, T2, T3, T4, T5, T6, TResult>(string name, Func<T0, T1, T2, T3, T4, T5, T6, TResult> fn)
+	{
+		_env.Define(name, new Primitive(name, args =>
+		{
+			var param0 = ConvertSchemeToNative(args[0]);
+			var param1 = ConvertSchemeToNative(args[1]);
+			var param2 = ConvertSchemeToNative(args[2]);
+			var param3 = ConvertSchemeToNative(args[3]);
+			var param4 = ConvertSchemeToNative(args[4]);
+			var param5 = ConvertSchemeToNative(args[5]);
+			var param6 = ConvertSchemeToNative(args[6]);
+			return ConvertNativeToScheme(fn((T0)param0, (T1)param1, (T2)param2, (T3)param3, (T4)param4, (T5)param5, (T6)param6)!, 0);
+		}, 7));
+	}
+
+	private static Address ParseAddress(string addressStr, Network network)
+	{
+		var result = AddressParser.Parse(addressStr, network);
+		if (!result.IsOk)
+		{
+			throw new ArgumentException(result.Error);
+		}
+
+		// Unwrap BIP21 URIs to the inner address.
+		return result.Value is Address.Bip21Uri bip21 ? bip21.Address : result.Value;
 	}
 
 	private Value ConvertNativeToScheme(object? obj, int depth)
@@ -199,7 +351,10 @@ public class Scheme
 	public async Task<Value> ExecuteAsync(string prg)
 	{
 		await InitializeAsync().ConfigureAwait(false);
-		var result = Interpreter.Run(prg, _env);
+
+		// Run on the thread pool so slow native calls (e.g. broadcasting a tx over Tor)
+		// cannot block the caller's thread (the UI thread in the GUI console).
+		var result = await Task.Run(() => Interpreter.Run(prg, _env)).ConfigureAwait(false);
 		return result;
 	}
 
@@ -219,16 +374,14 @@ public class Scheme
 		var appSchemeDir = Path.Combine(EnvironmentHelpers.GetFullBaseDirectory(), "Scheme");
 		string[] libraryFiles = ["Stdlib.scm"];
 
+		// Library files are always overwritten so upgrades ship the latest versions.
+		// User scripts in the same directory are left untouched.
 		foreach (var fileName in libraryFiles)
 		{
-			var targetPath = Path.Combine(scriptsDir, fileName);
-			if (!File.Exists(targetPath))
+			var sourcePath = Path.Combine(appSchemeDir, fileName);
+			if (File.Exists(sourcePath))
 			{
-				var sourcePath = Path.Combine(appSchemeDir, fileName);
-				if (File.Exists(sourcePath))
-				{
-					File.Copy(sourcePath, targetPath);
-				}
+				File.Copy(sourcePath, Path.Combine(scriptsDir, fileName), overwrite: true);
 			}
 		}
 

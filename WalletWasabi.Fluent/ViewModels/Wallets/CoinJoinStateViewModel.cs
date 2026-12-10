@@ -6,7 +6,6 @@ using WalletWasabi.Fluent.Extensions;
 using WalletWasabi.Fluent.Infrastructure;
 using WalletWasabi.Fluent.Models.Wallets;
 using WalletWasabi.Fluent.State;
-using WalletWasabi.Fluent.ViewModels.Wallets.Settings;
 using WalletWasabi.Services;
 using WalletWasabi.WabiSabi.Client.CoinJoinProgressEvents;
 using WalletWasabi.WabiSabi.Client.StatusChangedEvents;
@@ -24,7 +23,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	private const string MinInputCountTooLowMessage = "Min input count was too low";
 	private const string PauseMessage = "Coinjoin is paused";
 	private const string StoppedMessage = "Coinjoin is stopped";
-	private const string PressPlayToStartMessage = "Press Play to start";
 	private const string RoundSucceedMessage = "Coinjoin successful! Continuing...";
 	private const string RoundFinishedMessage = "Round ended, awaiting next round";
 	private const string AbortedNotEnoughAlicesMessage = "Insufficient participants, retrying...";
@@ -33,8 +31,8 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	private const string WaitingForBlameRoundMessage = "Awaiting the blame round";
 	private const string WaitingRoundMessage = "Awaiting a round";
 	private const string PlebStopMessage = "Coinjoin may be uneconomical";
-	private const string PlebStopMessageBelow = "Add more funds or click to continue";
-	private const string PlebStopMessageBelowUnconfirmed = "Wait for confirmation or click to continue";
+	private const string PlebStopMessageBelow = "Add more funds or continue from Coinjoin";
+	private const string PlebStopMessageBelowUnconfirmed = "Wait for confirmation or continue from Coinjoin";
 	private const string NoCoinsEligibleToMixMessage = "Insufficient funds eligible for coinjoin";
 	private const string UserInSendWorkflowMessage = "Awaiting closure of send dialog";
 	private const string AllPrivateMessage = "Hurray! All your funds are private!";
@@ -45,6 +43,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	private const string OnlyImmatureCoinsAvailableMessage = "Only immature funds are available";
 	private const string OnlyExcludedCoinsAvailableMessage = "Only excluded funds are available";
 	private const string CoordinatorLiedMessage = "Coordinator lied and might be malicious!";
+	private const string CoordinatorBannedMessage = "Coordinator is banned due to misbehavior";
 
 	private readonly IWalletModel _wallet;
 	private readonly Wallet _walletInstance;
@@ -67,13 +66,15 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	[AutoNotify] private bool _isCountDownDelayHappening;
 	[AutoNotify] private bool _areAllCoinsPrivate;
 	[AutoNotify] private bool _isCoinjoinSupported;
+	[AutoNotify] private bool _isCoinjoinActive;
+	[AutoNotify] private bool _isPlebStopActive;
 
 	private DateTimeOffset _countDownStartTime;
 	private DateTimeOffset _countDownEndTime;
 
 	private CoinjoinError? _lastPlebStopActivatedEvent;
 
-	public CoinJoinStateViewModel(UiContext uiContext, IWalletModel wallet, Wallet walletInstance, WalletCoinjoinModel walletCoinjoinModel, WalletSettingsViewModel settings) : base(uiContext)
+	public CoinJoinStateViewModel(UiContext uiContext, IWalletModel wallet, Wallet walletInstance, WalletCoinjoinModel walletCoinjoinModel) : base(uiContext)
 	{
 		_wallet = wallet;
 		_walletInstance = walletInstance;
@@ -161,26 +162,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 
 		_stateMachine.Start();
 
-		var coinJoinSettingsCommand = ReactiveCommand.Create(
-			() =>
-			{
-				settings.SelectedTab = 1;
-				UiContext.Navigate(NavigationTarget.DialogScreen).To(settings);
-			},
-			Observable.Return(!_wallet.IsWatchOnlyWallet));
-
-		NavigateToSettingsCommand = coinJoinSettingsCommand;
-		CanNavigateToCoinjoinSettings = coinJoinSettingsCommand.CanExecute;
-		NavigateToExcludedCoinsCommand = ReactiveCommand.Create(() => UiContext.Navigate().To().ExcludedCoins(_wallet));
-		NavigateToCoordinatorSettingsCommand = ReactiveCommand.CreateFromTask(async () =>
-		{
-			if (UiContext.MainViewModel is { } mainViewModel)
-			{
-				await mainViewModel.SettingsPage.ActivateCoordinatorTabAsync();
-			}
-		});
-		CoinJoinPaymentsCommand = ReactiveCommand.Create(() => UiContext.Navigate(NavigationTarget.DialogScreen).To().CoinJoinPayments(_wallet, _walletInstance));
-
 		IsCoinjoinSupported = _wallet.Coinjoin is not null;
 	}
 
@@ -209,12 +190,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 		PendingPaymentsChanged
 	}
 
-	public IObservable<bool> CanNavigateToCoinjoinSettings { get; }
-
-	public ICommand NavigateToSettingsCommand { get; }
-
-	public ICommand NavigateToExcludedCoinsCommand { get; }
-
 	public bool IsAutoCoinJoinEnabled => _wallet.Settings.AutoCoinjoin;
 
 	public IObservable<bool> AutoCoinJoinObservable { get; }
@@ -226,8 +201,6 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 	public ICommand PlayCommand { get; }
 
 	public ICommand StopPauseCommand { get; }
-	public ICommand NavigateToCoordinatorSettingsCommand { get; }
-	public ICommand CoinJoinPaymentsCommand { get; }
 
 	private void ConfigureStateMachine()
 	{
@@ -244,6 +217,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 				PauseVisible = false;
 				StopVisible = false;
 				IsAutoWaiting = true;
+				IsCoinjoinActive = true;
 
 				var now = DateTimeOffset.UtcNow;
 				var autoStartEnd = now + _autoCoinJoinStartTimer.Interval;
@@ -268,8 +242,9 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 				PauseVisible = false;
 				PauseSpreading = false;
 				StopVisible = false;
+				IsCoinjoinActive = false;
 
-				// PlayVisible, CurrentStatus and LeftText set inside.
+				// PlayVisible and CurrentStatus set inside.
 				RefreshButtonAndTextInStateStoppedOrPaused();
 			})
 			.OnTrigger(Trigger.AreAllCoinsPrivateChanged, () =>
@@ -291,6 +266,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 				PlayVisible = false;
 				PauseVisible = IsAutoCoinJoinEnabled;
 				StopVisible = !IsAutoCoinJoinEnabled;
+				IsCoinjoinActive = true;
 
 				CurrentStatus = WaitingMessage;
 			})
@@ -307,23 +283,30 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 				PlayVisible = true;
 				PauseVisible = false;
 				StopVisible = false;
+				IsCoinjoinActive = true;
+				IsPlebStopActive = true;
 
 				CurrentStatus = PlebStopMessage;
 				LeftText = _lastPlebStopActivatedEvent is CoinjoinError.NotEnoughConfirmedUnprivateBalance
 					? PlebStopMessageBelowUnconfirmed
 					: PlebStopMessageBelow;
 			})
-			.OnExit(() => LeftText = "");
+			.OnExit(() =>
+			{
+				LeftText = "";
+				IsPlebStopActive = false;
+			});
 	}
 
 	private void RefreshButtonAndTextInStateStoppedOrPaused()
 	{
+		LeftText = "";
+
 		if (IsAutoCoinJoinEnabled)
 		{
 			PlayVisible = true;
 			PlayEnabled = true;
 			CurrentStatus = PauseMessage;
-			LeftText = PressPlayToStartMessage;
 		}
 		else if (AreAllCoinsPrivate)
 		{
@@ -331,14 +314,12 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 			PlayVisible = true;
 			PlayEnabled = hasPendingPayments;
 			CurrentStatus = hasPendingPayments ? StoppedMessage : AllCoinsArePrivate;
-			LeftText = hasPendingPayments ? PressPlayToStartMessage : "";
 		}
 		else
 		{
 			PlayVisible = true;
 			PlayEnabled = true;
 			CurrentStatus = StoppedMessage;
-			LeftText = PressPlayToStartMessage;
 		}
 	}
 
@@ -403,6 +384,7 @@ public partial class CoinJoinStateViewModel : ViewModelBase
 					CoinjoinError.MiningFeeRateTooHigh => CoinjoinMiningFeeRateTooHighMessage,
 					CoinjoinError.MinInputCountTooLow => MinInputCountTooLowMessage,
 					CoinjoinError.CoordinatorLiedAboutInputs => CoordinatorLiedMessage,
+					CoinjoinError.CoordinatorBanned => CoordinatorBannedMessage,
 					_ => GeneralErrorMessage
 				};
 

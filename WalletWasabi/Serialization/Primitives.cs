@@ -32,6 +32,9 @@ public static partial class Encode
 	public static JsonNode Guid(Guid value) => JsonValue.Create(value);
 
 	[Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
+	public static JsonNode Uri(Uri value) => JsonValue.Create(value.AbsoluteUri);
+
+	[Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public static JsonNode Dictionary(Dictionary<string, JsonNode> values) => new JsonObject(values!);
 
 	[Pure, MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -87,6 +90,11 @@ public static partial class Decode
 		String.AndThen(str => System.Guid.TryParse(str, out var guid)
 			? Succeed(guid)
 			: Fail<Guid>("The string is empty"));
+
+	public static Decoder<Uri> Uri =>
+		String.AndThen(str => System.Uri.TryCreate(str, UriKind.Absolute, out var uri)
+			? Succeed(uri)
+			: Fail<Uri>("Invalid URI"));
 
 	private delegate bool TryParse<T>(string input, [NotNullWhen(true)] out T? result);
 
