@@ -138,7 +138,6 @@ public class Startup(IConfiguration configuration)
 			]);
 		});
 
-		services.AddSingleton<IdempotencyRequestCache>();
 		services.AddStartupTask<StartupTask>();
 		services.AddResponseCompression();
 		services.AddRequestTimeouts(options =>

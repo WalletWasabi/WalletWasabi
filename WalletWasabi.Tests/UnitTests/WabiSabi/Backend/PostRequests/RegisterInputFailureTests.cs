@@ -168,35 +168,6 @@ public class RegisterInputFailureTests
 	}
 
 	[Fact]
-	public async Task InputCantBeNotedAsync()
-	{
-		using Key key = new();
-		var coin = WabiSabiFactory.CreateCoin(key);
-		var rpc = WabiSabiFactory.CreatePreconfiguredRpcClient(coin);
-
-		var cfg = WabiSabiFactory.CreateWabiSabiConfig() with
-		{
-			AllowNotedInputRegistration = false,
-		};
-
-		var round = WabiSabiFactory.CreateRound(cfg);
-		var ownershipProof = WabiSabiFactory.CreateOwnershipProof(key, round.Id);
-
-		Prison prison = WabiSabiFactory.CreatePrison();
-		prison.FailedToConfirm(coin.Outpoint, Money.Coins(1m), round.Id);
-
-		using Arena arena = await ArenaBuilder.From(cfg, rpc, prison).CreateAndStartAsync(round);
-
-		var arenaClient = WabiSabiFactory.CreateArenaClient(arena);
-
-		var ex = await Assert.ThrowsAsync<WabiSabiProtocolException>(
-			async () => await arenaClient.RegisterInputAsync(round.Id, coin.Outpoint, ownershipProof, TestContext.Current.CancellationToken));
-		Assert.Equal(WabiSabiProtocolErrorCode.InputBanned, ex.ErrorCode);
-
-		await arena.StopAsync(TestContext.Current.CancellationToken);
-	}
-
-	[Fact]
 	public async Task InputSpentAsync()
 	{
 		using Key key = new();
