@@ -42,9 +42,9 @@ public static class InputVerifiers
 
 				if (getTxOutResponse is null)
 				{
-					throw new CoinJoinClientException(
-						CoinjoinError.InputSpentOrMissing,
-						$"UTXO {coinToVerify.Outpoint} does not exist or is already spent.");
+					// Not proof of a lie: our node can be behind, or the owner spent the coin after registering it.
+					Logger.LogWarning($"UTXO {coinToVerify.Outpoint} is unknown to our node or already spent. It cannot be verified.");
+					continue;
 				}
 
 				if (getTxOutResponse.TxOut.ScriptPubKey != coinToVerify.TxOut.ScriptPubKey)
@@ -62,6 +62,6 @@ public static class InputVerifiers
 				}
 			}
 
-			Logger.LogDebug($"Successfully verified {sample.Count} inputs via RPC.");
+			Logger.LogDebug($"No mismatch found in {sample.Count} sampled inputs.");
 		};
 }

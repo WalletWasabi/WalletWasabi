@@ -30,8 +30,7 @@ public enum CoinjoinError
 	CoordinatorLiedAboutInputs,
 	CoordinatorMisbehavior,
 	NotEnoughConfirmedUnprivateBalance,
-	CoordinatorBanned,
-	InputSpentOrMissing
+	CoordinatorBanned
 }
 
 public class StatusChangedEventArgs : EventArgs
