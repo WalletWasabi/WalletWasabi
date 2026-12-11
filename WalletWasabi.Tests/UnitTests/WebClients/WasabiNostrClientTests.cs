@@ -3,7 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Collections;
 using Nostra;
-using WalletWasabi.Helpers;
 using WalletWasabi.Tests.UnitTests.Services;
 using WalletWasabi.WebClients;
 using Xunit;
@@ -22,7 +21,7 @@ public class WasabiNostrClientTests
 		var unknownSecretKey = SecretKey.CreateRandom();
 
 		using var nostrClient = new TestableNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
@@ -47,35 +46,29 @@ public class WasabiNostrClientTests
 	[Fact]
 	public async Task AcceptsEventsFromWasabiTeamPubkeyAsync()
 	{
-		// Arrange
-		// Note: In a real scenario, we'd need the actual Wasabi team secret key to sign.
-		// For this test, we use a mock that doesn't verify signatures.
+		// Arrange - TestNPub plays the role of the Wasabi team pubkey.
 		using var nostrClient = new TestableNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
-		// Act - simulate receiving an event signed by Wasabi team
-		// Since we can't actually sign with the real key, we test using the mock's behavior
+		// Act - simulate receiving an event signed by the trusted (team) key
 		var tags = ListModule.OfSeq([CreateTag("version", "2.5.0")]);
 		var unsignedEvent = Events.Create(Kind.Text, tags, "");
-		// We need to use the Wasabi team's actual secret key to properly sign
-		// For now, this test documents the expected behavior but won't pass without the real key
-		var secretKey = SecretKey.CreateRandom(); // Would need actual Wasabi team key
-		var eventFromWasabi = Events.Sign(secretKey, unsignedEvent);
+		var eventFromWasabi = Events.Sign(TestableNostrClient.TestSecretKey, unsignedEvent);
 
 		nostrClient.SimulateEventsReceived([eventFromWasabi]);
 		nostrClient.SimulateEoseReceived();
 
-		// Assert - since we don't have the real key, the event will be rejected
+		// Assert - should have received the release info
 		var releases = new List<ReleaseInfo>();
 		await foreach (var release in wasabiClient.EventsReader.ReadAllAsync())
 		{
 			releases.Add(release);
 		}
 
-		// Event will be rejected because it's not signed by Wasabi team's key
-		Assert.Empty(releases);
+		Assert.Single(releases);
+		Assert.Equal(new Version(2, 5, 0), releases[0].Version);
 	}
 
 	[Fact]
@@ -85,30 +78,30 @@ public class WasabiNostrClientTests
 		var unknownSecretKey = SecretKey.CreateRandom();
 
 		using var nostrClient = new TestableNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
-		// Act - simulate receiving mixed events
+		// Act - simulate receiving mixed events: one from an unknown key, one from the trusted (team) key
 		var tags1 = ListModule.OfSeq([CreateTag("version", "99.0.0")]);
 		var unsignedEvent1 = Events.Create(Kind.Text, tags1, "");
 		var eventFromUnknown = Events.Sign(unknownSecretKey, unsignedEvent1);
 
 		var tags2 = ListModule.OfSeq([CreateTag("version", "2.6.0")]);
 		var unsignedEvent2 = Events.Create(Kind.Text, tags2, "");
-		var anotherSecretKey = SecretKey.CreateRandom();
-		var eventFromAnotherUnknown = Events.Sign(anotherSecretKey, unsignedEvent2);
+		var eventFromWasabi = Events.Sign(TestableNostrClient.TestSecretKey, unsignedEvent2);
 
-		nostrClient.SimulateEventsReceived([eventFromUnknown, eventFromAnotherUnknown]);
+		nostrClient.SimulateEventsReceived([eventFromUnknown, eventFromWasabi]);
 		nostrClient.SimulateEoseReceived();
 
-		// Assert - both should be rejected (neither is from Wasabi team)
+		// Assert - should only have the legitimate release
 		var releases = new List<ReleaseInfo>();
 		await foreach (var release in wasabiClient.EventsReader.ReadAllAsync())
 		{
 			releases.Add(release);
 		}
 
-		Assert.Empty(releases);
+		Assert.Single(releases);
+		Assert.Equal(new Version(2, 6, 0), releases[0].Version);
 	}
 }

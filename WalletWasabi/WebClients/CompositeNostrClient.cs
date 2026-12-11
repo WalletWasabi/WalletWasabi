@@ -23,6 +23,8 @@ public interface INostrClient : IDisposable
 /// </summary>
 public class CompositeNostrClient : INostrClient
 {
+	private static readonly TimeSpan DisconnectTimeout = TimeSpan.FromSeconds(5);
+
 	private readonly Uri[] _relayUris;
 	private readonly IWebProxy? _proxy;
 	private readonly List<(Uri Uri, RelayClient Client)> _connectedClients = new();
@@ -80,10 +82,33 @@ public class CompositeNostrClient : INostrClient
 		}
 	}
 
+	/// <summary>
+	/// Best-effort disconnection. Each relay gets a bounded amount of time to complete the close
+	/// handshake; failures and timeouts are logged and never propagated to the caller.
+	/// </summary>
 	public Task DisconnectAsync(CancellationToken cancellationToken)
 	{
-		var tasks = _connectedClients.Select(c => c.Client.DisconnectAsync(cancellationToken));
+		var tasks = _connectedClients.Select(c => DisconnectRelayAsync(c.Uri, c.Client, cancellationToken));
 		return Task.WhenAll(tasks);
+	}
+
+	// Remove all this after fixing Nostra
+	private static async Task DisconnectRelayAsync(Uri uri, RelayClient client, CancellationToken cancellationToken)
+	{
+		using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeoutCts.CancelAfter(DisconnectTimeout);
+
+		try
+		{
+			// WaitAsync guarantees we stop waiting even if the underlying close ignores the token.
+			await client.DisconnectAsync(timeoutCts.Token)
+				.WaitAsync(DisconnectTimeout, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+		catch (Exception ex)
+		{
+			Logger.LogDebug($"Disconnect from relay {uri} did not complete cleanly: {ex.Message}");
+		}
 	}
 
 	public void Subscribe(string subscriptionId, SubscriptionFilter filter)

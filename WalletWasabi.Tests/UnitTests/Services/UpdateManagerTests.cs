@@ -158,10 +158,8 @@ public class UpdateManagerTests
 
 public class TestableNostrClient : INostrClient
 {
-	public static readonly AuthorIdT WasabiTeamPubKey = Shareable.FromNPub.Invoke(Constants.WasabiTeamNostrPubKey);
-
-	// Test secret key for signing events in tests
-	private static readonly SecretKeyT TestSecretKey = SecretKey.CreateRandom();
+	// Stand-in for the Wasabi team key: tests trust TestNPub and sign the "official" events with TestSecretKey.
+	public static readonly SecretKeyT TestSecretKey = SecretKey.CreateRandom();
 	public static readonly AuthorIdT TestPubKey = SecretKey.getPubKey(TestSecretKey);
 	public static readonly string TestNPub = Shareable.ToNPub(TestPubKey);
 
