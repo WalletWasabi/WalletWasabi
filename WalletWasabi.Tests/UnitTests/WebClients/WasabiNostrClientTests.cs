@@ -1,11 +1,14 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using NNostr.Client;
-using WalletWasabi.Helpers;
+using Microsoft.FSharp.Collections;
+using Nostra;
 using WalletWasabi.Tests.UnitTests.Services;
 using WalletWasabi.WebClients;
 using Xunit;
+using static WalletWasabi.Discoverability.NostrExtensions;
+using SecretKey = Nostra.SecretKeyModule;
+using Events = Nostra.EventModule;
 
 namespace WalletWasabi.Tests.UnitTests.WebClients;
 
@@ -15,20 +18,17 @@ public class WasabiNostrClientTests
 	public async Task IgnoresEventsFromUnknownPubkeysAsync()
 	{
 		// Arrange
-		var unknownPubkey = "abcd1234567890abcd1234567890abcd1234567890abcd1234567890abcd1234";
+		var unknownSecretKey = SecretKey.CreateRandom();
 
-		using var nostrClient = new TesteabletNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		using var nostrClient = new TestableNostrClient([], manualMode: true);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
 		// Act - simulate receiving an event from an unknown pubkey
-		var eventFromUnknown = new NostrEvent
-		{
-			Id = "event1",
-			PublicKey = unknownPubkey,
-			Tags = [new NostrEventTag { TagIdentifier = "version", Data = ["99.0.0"] }]
-		};
+		var tags = ListModule.OfSeq([CreateTag("version", "99.0.0")]);
+		var unsignedEvent = Events.Create(Kind.Text, tags, "");
+		var eventFromUnknown = Events.Sign(unknownSecretKey, unsignedEvent);
 
 		nostrClient.SimulateEventsReceived([eventFromUnknown]);
 		nostrClient.SimulateEoseReceived();
@@ -46,19 +46,16 @@ public class WasabiNostrClientTests
 	[Fact]
 	public async Task AcceptsEventsFromWasabiTeamPubkeyAsync()
 	{
-		// Arrange
-		using var nostrClient = new TesteabletNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		// Arrange - TestNPub plays the role of the Wasabi team pubkey.
+		using var nostrClient = new TestableNostrClient([], manualMode: true);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
-		// Act - simulate receiving an event from the Wasabi team pubkey
-		var eventFromWasabi = new NostrEvent
-		{
-			Id = "event1",
-			PublicKey = TesteabletNostrClient.WasabiTeamPubKeyHex,
-			Tags = [new NostrEventTag { TagIdentifier = "version", Data = ["2.5.0"] }]
-		};
+		// Act - simulate receiving an event signed by the trusted (team) key
+		var tags = ListModule.OfSeq([CreateTag("version", "2.5.0")]);
+		var unsignedEvent = Events.Create(Kind.Text, tags, "");
+		var eventFromWasabi = Events.Sign(TestableNostrClient.TestSecretKey, unsignedEvent);
 
 		nostrClient.SimulateEventsReceived([eventFromWasabi]);
 		nostrClient.SimulateEoseReceived();
@@ -78,27 +75,21 @@ public class WasabiNostrClientTests
 	public async Task FiltersOutEventsFromWrongPubkeyWhileAcceptingValidOnesAsync()
 	{
 		// Arrange
-		var unknownPubkey = "abcd1234567890abcd1234567890abcd1234567890abcd1234567890abcd1234";
+		var unknownSecretKey = SecretKey.CreateRandom();
 
-		using var nostrClient = new TesteabletNostrClient([], manualMode: true);
-		using var wasabiClient = new WasabiNostrClient(nostrClient, Constants.WasabiTeamNostrPubKey);
+		using var nostrClient = new TestableNostrClient([], manualMode: true);
+		using var wasabiClient = new WasabiNostrClient(nostrClient, TestableNostrClient.TestNPub);
 
 		await wasabiClient.ConnectAndSubscribeAsync(CancellationToken.None);
 
-		// Act - simulate receiving mixed events: one from unknown, one from Wasabi team
-		var eventFromUnknown = new NostrEvent
-		{
-			Id = "malicious-event",
-			PublicKey = unknownPubkey,
-			Tags = [new NostrEventTag { TagIdentifier = "version", Data = ["99.0.0"] }]
-		};
+		// Act - simulate receiving mixed events: one from an unknown key, one from the trusted (team) key
+		var tags1 = ListModule.OfSeq([CreateTag("version", "99.0.0")]);
+		var unsignedEvent1 = Events.Create(Kind.Text, tags1, "");
+		var eventFromUnknown = Events.Sign(unknownSecretKey, unsignedEvent1);
 
-		var eventFromWasabi = new NostrEvent
-		{
-			Id = "legitimate-event",
-			PublicKey = TesteabletNostrClient.WasabiTeamPubKeyHex,
-			Tags = [new NostrEventTag { TagIdentifier = "version", Data = ["2.6.0"] }]
-		};
+		var tags2 = ListModule.OfSeq([CreateTag("version", "2.6.0")]);
+		var unsignedEvent2 = Events.Create(Kind.Text, tags2, "");
+		var eventFromWasabi = Events.Sign(TestableNostrClient.TestSecretKey, unsignedEvent2);
 
 		nostrClient.SimulateEventsReceived([eventFromUnknown, eventFromWasabi]);
 		nostrClient.SimulateEoseReceived();
