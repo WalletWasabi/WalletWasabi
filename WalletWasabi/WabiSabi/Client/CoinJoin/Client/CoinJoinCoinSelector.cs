@@ -320,10 +320,12 @@ public class CoinJoinCoinSelector
 		}
 	}
 
+	private static bool HasSufficientEffectiveValue(UtxoSelectionParameters parameters, IEnumerable<SmartCoin> coins)
+		=> coins.Sum(x => x.EffectiveValue(parameters.MiningFeeRate)) >= parameters.MinAllowedOutputAmount;
+
 	private static bool TryAddGroup(UtxoSelectionParameters parameters, Dictionary<int, IEnumerable<SmartCoin>> groups, IEnumerable<SmartCoin> group)
 	{
-		var effectiveInputSum = group.Sum(x => x.EffectiveValue(parameters.MiningFeeRate));
-		if (effectiveInputSum >= parameters.MinAllowedOutputAmount)
+		if (HasSufficientEffectiveValue(parameters, group))
 		{
 			var k = HashCode.Combine(group.OrderBy(x => x.TransactionId).ThenBy(x => x.Index));
 			return groups.TryAdd(k, group);
