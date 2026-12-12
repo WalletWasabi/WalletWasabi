@@ -287,6 +287,13 @@ public class CoinJoinCoinSelector
 			}
 		}
 
+		// Optimization can reduce the effective value below the threshold used for candidate groups.
+		if (!HasSufficientEffectiveValue(parameters, winner))
+		{
+			Logger.LogDebug("The optimized selection is below the minimum effective value required for this round.");
+			return ImmutableList<SmartCoin>.Empty;
+		}
+
 		return winner.ToShuffled(Rnd).ToImmutableList();
 	}
 
