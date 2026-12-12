@@ -287,6 +287,13 @@ public class CoinJoinCoinSelector
 			}
 		}
 
+		// Optimization can reduce the effective value below the threshold used for candidate groups.
+		if (!HasSufficientEffectiveValue(parameters, winner))
+		{
+			Logger.LogDebug("The optimized selection is below the minimum effective value required for this round.");
+			return ImmutableList<SmartCoin>.Empty;
+		}
+
 		return winner.ToShuffled(Rnd).ToImmutableList();
 	}
 
@@ -320,10 +327,12 @@ public class CoinJoinCoinSelector
 		}
 	}
 
+	private static bool HasSufficientEffectiveValue(UtxoSelectionParameters parameters, IEnumerable<SmartCoin> coins)
+		=> coins.Sum(x => x.EffectiveValue(parameters.MiningFeeRate)) >= parameters.MinAllowedOutputAmount;
+
 	private static bool TryAddGroup(UtxoSelectionParameters parameters, Dictionary<int, IEnumerable<SmartCoin>> groups, IEnumerable<SmartCoin> group)
 	{
-		var effectiveInputSum = group.Sum(x => x.EffectiveValue(parameters.MiningFeeRate));
-		if (effectiveInputSum >= parameters.MinAllowedOutputAmount)
+		if (HasSufficientEffectiveValue(parameters, group))
 		{
 			var k = HashCode.Combine(group.OrderBy(x => x.TransactionId).ThenBy(x => x.Index));
 			return groups.TryAdd(k, group);
