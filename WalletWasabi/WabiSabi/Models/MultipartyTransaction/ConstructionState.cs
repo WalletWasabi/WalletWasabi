@@ -65,16 +65,16 @@ public record ConstructionState : MultipartyTransactionState
 			throw new WabiSabiProtocolException(WabiSabiProtocolErrorCode.NotEnoughFunds);
 		}
 
-		return AddOutputNoMinAmountCheck(output);
-	}
-
-	public ConstructionState AddOutputNoMinAmountCheck(TxOut output)
-	{
 		if (output.Value > Parameters.AllowedOutputAmounts.Max)
 		{
 			throw new WabiSabiProtocolException(WabiSabiProtocolErrorCode.TooMuchFunds);
 		}
 
+		return AddCoordinatorOutput(output);
+	}
+
+	public ConstructionState AddCoordinatorOutput(TxOut output)
+	{
 		if (output.IsDust())
 		{
 			throw new WabiSabiProtocolException(WabiSabiProtocolErrorCode.DustOutput);
