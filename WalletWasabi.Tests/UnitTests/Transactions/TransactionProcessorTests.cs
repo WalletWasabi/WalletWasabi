@@ -1742,4 +1742,136 @@ public class TransactionProcessorTests
 		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(smartTx2.GetHash(), out _));
 		Assert.True(transactionProcessor.TransactionStore.TryGetTransaction(smartTx1.GetHash(), out _));
 	}
+
+	[Fact]
+	public async Task UnconfirmedDoubleSpendOfConfirmedForeignInputDoesNotUndoConfirmedCoinsAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+
+		// 1. Confirmed funding transaction paying A.
+		var keyA = transactionProcessor.NewKey("A");
+		var tx0 = CreateCreditingTransaction(keyA.P2wpkhScript, Money.Coins(1.0m), height: 100);
+		transactionProcessor.Process(tx0);
+		var coinA = Assert.Single(transactionProcessor.Coins);
+
+		// 2. Confirmed coinjoin-like transaction spending A and a foreign input, creating B.
+		var foreignPrevOut = GetRandomOutPoint();
+		var keyB = transactionProcessor.NewKey("B");
+		var cjTx = Network.RegTest.CreateTransaction();
+		cjTx.Inputs.Add(coinA.Outpoint, Script.Empty, WitScript.Empty);
+		cjTx.Inputs.Add(foreignPrevOut, Script.Empty, WitScript.Empty);
+		cjTx.Outputs.Add(Money.Coins(0.9m), keyB.P2wpkhScript);
+		var confirmedCj = new SmartTransaction(cjTx, new Height.ChainHeight(101));
+		transactionProcessor.Process(confirmedCj);
+
+		var coinB = Assert.Single(transactionProcessor.Coins);
+		Assert.Equal(keyB.P2wpkhScript, coinB.ScriptPubKey);
+		Assert.True(coinB.Confirmed);
+		Assert.True(coinA.IsSpent());
+
+		// 3. Untrusted peer sends an unconfirmed tx spending the same foreign input.
+		var keyC = transactionProcessor.NewKey("C");
+		var forgedTx = Network.RegTest.CreateTransaction();
+		forgedTx.Inputs.Add(foreignPrevOut, Script.Empty, WitScript.Empty);
+		forgedTx.Outputs.Add(Money.Coins(0.5m), keyC.P2wpkhScript);
+		var result = transactionProcessor.Process(new SmartTransaction(forgedTx, Height.Mempool));
+
+		Assert.False(result.IsNews);
+		Assert.Empty(result.ReplacedCoins);
+		Assert.Empty(result.RestoredCoins);
+		var remainingCoin = Assert.Single(transactionProcessor.Coins);
+		Assert.Equal(coinB.Outpoint, remainingCoin.Outpoint);
+		Assert.True(coinA.IsSpent());
+		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(forgedTx.GetHash(), out _));
+	}
+
+	[Fact]
+	public async Task UnconfirmedDoubleSpendOfConfirmedSpendWithoutChangeDoesNotOverwriteSpenderAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+
+		var keyA = transactionProcessor.NewKey("A");
+		var tx0 = CreateCreditingTransaction(keyA.P2wpkhScript, Money.Coins(1.0m), height: 100);
+		transactionProcessor.Process(tx0);
+		var coinA = Assert.Single(transactionProcessor.Coins);
+
+		// Confirmed spend to an external address (no wallet outputs).
+		var externalScript1 = BitcoinFactory.CreateScript();
+		var confirmedSpend = CreateSpendingTransaction(coinA.Coin, externalScript1, height: 101, keyManager: transactionProcessor.KeyManager);
+		transactionProcessor.Process(confirmedSpend);
+		Assert.Equal(confirmedSpend.GetHash(), coinA.SpenderTransaction?.GetHash());
+
+		// Stale signed unconfirmed transaction spending the same already-confirmed-spent coin.
+		var externalScript2 = BitcoinFactory.CreateScript();
+		var staleUnconfirmedSpend = CreateSpendingTransaction(coinA.Coin, externalScript2, keyManager: transactionProcessor.KeyManager);
+		var result = transactionProcessor.Process(staleUnconfirmedSpend);
+
+		Assert.False(result.IsNews);
+		Assert.Equal(confirmedSpend.GetHash(), coinA.SpenderTransaction?.GetHash());
+		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(staleUnconfirmedSpend.GetHash(), out _));
+	}
+
+	[Fact]
+	public async Task UnconfirmedTransactionWithDuplicateInputsIsRejectedAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+
+		var keyA = transactionProcessor.NewKey("A");
+		var dupPrevOut = GetRandomOutPoint();
+		var invalidTx = Network.RegTest.CreateTransaction();
+		invalidTx.Inputs.Add(dupPrevOut, Script.Empty, WitScript.Empty);
+		invalidTx.Inputs.Add(dupPrevOut, Script.Empty, WitScript.Empty);
+		invalidTx.Outputs.Add(Money.Coins(1.0m), keyA.P2wpkhScript);
+
+		var result = transactionProcessor.Process(new SmartTransaction(invalidTx, Height.Mempool));
+
+		Assert.False(result.IsNews);
+		Assert.Empty(transactionProcessor.Coins);
+		Assert.False(transactionProcessor.TransactionStore.TryGetTransaction(invalidTx.GetHash(), out _));
+	}
+
+	[Fact]
+	public async Task UnconfirmedReplacementOfTwoUnconfirmedTransactionsUndoesBothAndCleansPubKeyCacheAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var transactionProcessor = CreateTransactionProcessor(txStore);
+
+		var prevOut1 = GetRandomOutPoint();
+		var keyA = transactionProcessor.NewKey("A");
+		var tx1 = Network.RegTest.CreateTransaction();
+		tx1.Inputs.Add(prevOut1, Script.Empty, WitScript.Empty);
+		tx1.Outputs.Add(Money.Coins(1.0m), keyA.P2wpkhScript);
+		transactionProcessor.Process(new SmartTransaction(tx1, Height.Mempool));
+		var coinA = Assert.Single(transactionProcessor.Coins);
+
+		// Child spending coinA -> keyChild.
+		var keyChild = transactionProcessor.NewKey("Child");
+		var tx1Child = CreateSpendingTransaction(coinA.Coin, keyChild.P2wpkhScript, keyManager: transactionProcessor.KeyManager);
+		transactionProcessor.Process(tx1Child);
+
+		var prevOut2 = GetRandomOutPoint();
+		var keyB = transactionProcessor.NewKey("B");
+		var tx2 = Network.RegTest.CreateTransaction();
+		tx2.Inputs.Add(prevOut2, Script.Empty, WitScript.Empty);
+		tx2.Outputs.Add(Money.Coins(1.0m), keyB.P2wpkhScript);
+		transactionProcessor.Process(new SmartTransaction(tx2, Height.Mempool));
+
+		// Unconfirmed replacement spending both prevOut1 and prevOut2 -> keyC.
+		var keyC = transactionProcessor.NewKey("C");
+		var tx3 = Network.RegTest.CreateTransaction();
+		tx3.Inputs.Add(prevOut1, Script.Empty, WitScript.Empty);
+		tx3.Inputs.Add(prevOut2, Script.Empty, WitScript.Empty);
+		tx3.Outputs.Add(Money.Coins(1.9m), keyC.P2wpkhScript);
+		var result = transactionProcessor.Process(new SmartTransaction(tx3, Height.Mempool));
+
+		Assert.True(result.IsNews);
+		var remaining = Assert.Single(transactionProcessor.Coins);
+		Assert.Equal(keyC.P2wpkhScript, remaining.ScriptPubKey);
+		Assert.False(transactionProcessor.Coins.IsUsed(keyA));
+		Assert.False(transactionProcessor.Coins.IsUsed(keyChild));
+		Assert.False(transactionProcessor.Coins.IsUsed(keyB));
+	}
 }
