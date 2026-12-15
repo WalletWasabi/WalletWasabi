@@ -148,7 +148,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 5 (pre-existing): confirming our own no-change spend treats it as a double spend of itself.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F5_ConfirmingOwnNoChangeSpendIsNotAReplacementAsync()
 	{
 		using var store = await CreateStoreAsync();
@@ -169,7 +169,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 5, mempool variant: seeing our own no-change spend again flags it as a replacement.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F5b_ReprocessingOwnNoChangeSpendIsNotAReplacementAsync()
 	{
 		using var store = await CreateStoreAsync();

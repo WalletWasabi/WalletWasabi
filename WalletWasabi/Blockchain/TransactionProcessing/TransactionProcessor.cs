@@ -140,6 +140,9 @@ public class TransactionProcessor(
 
 			var doubleSpentTransactions = doubleSpentCoins.Select(x => x.SpenderTransaction!).Concat(doubleSpentSpenders.Select(x => x.Transaction)).ToHashSet();
 
+			// A transaction with no outputs of ours is not "known" by the registry, but it is still not a double spend of itself.
+			doubleSpentTransactions.RemoveWhere(x => x.GetHash() == txId);
+
 			// An unconfirmed transaction cannot replace or double-spend an already-confirmed transaction.
 			if (!tx.Confirmed && doubleSpentTransactions.Any(x => x.Confirmed))
 			{
@@ -156,7 +159,7 @@ public class TransactionProcessor(
 				// if the received transaction is spending at least one input already
 				// spent by a previous unconfirmed transaction then it is not considered a double
 				// spending transaction but a replacement transaction.
-				foreach (var replacedTxId in doubleSpentTransactions.Select(x => x.GetHash()).Where(id => id != txId))
+				foreach (var replacedTxId in doubleSpentTransactions.Select(x => x.GetHash()))
 				{
 					// Undo the replaced transactions by removing the coins they created (if other coin
 					// spends it, remove that too and so on) and restoring those that they replaced.
