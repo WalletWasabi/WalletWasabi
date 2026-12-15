@@ -23,6 +23,14 @@ public class TransactionProcessor(
 	public AllTransactionStore TransactionStore { get; } = transactionStore;
 	private readonly MemoryCache<uint256, bool> _aware = new(AwareExpiration);
 
+	private static readonly TimeSpan SignedByUsExpiration = TimeSpan.FromHours(1);
+
+	/// <summary>
+	/// Transactions we signed but whose Taproot inputs of ours cannot be verified because they also have foreign inputs (our coinjoins).
+	/// Once processed they are in the transaction store, so they only have to be remembered until they arrive.
+	/// </summary>
+	private readonly MemoryCache<uint256, bool> _signedByUs = new(SignedByUsExpiration);
+
 	private const int MaxRejectedForConfirmedConflict = 1_000;
 
 	/// <summary>
@@ -59,6 +67,15 @@ public class TransactionProcessor(
 
 	public IEnumerable<ProcessedResult> Process(params SmartTransaction[] txs)
 		=> Process(txs as IEnumerable<SmartTransaction>);
+
+	/// <summary>
+	/// Registers a transaction we signed (a coinjoin), so it is accepted unconfirmed although the signatures of
+	/// our Taproot inputs cannot be verified.
+	/// </summary>
+	public void AddSignedByUs(uint256 txId)
+	{
+		_signedByUs.TryAdd(txId, true, SignedByUsExpiration);
+	}
 
 	/// <summary>
 	/// Was the transaction already processed by the transaction processor?
@@ -116,6 +133,13 @@ public class TransactionProcessor(
 			return result;
 		}
 
+		// Anyone can forge a transaction with our Taproot coins next to a foreign input, because we cannot verify that signature.
+		// Only accept it unconfirmed when we signed it, or accepted it before (it is in our store, e.g. after a restart).
+		if (signatureCheck == SignatureCheck.Unverifiable && !_signedByUs.TryGet(txId, out _) && !TransactionStore.TryGetTransaction(txId, out _))
+		{
+			return result;
+		}
+
 		// If we already have the transaction, then let's work on that.
 		if (mempoolService?.TryGetFromBroadcastStore(txId, out var foundEntry) is true)
 		{
@@ -160,13 +184,6 @@ public class TransactionProcessor(
 				// It can be a stale transaction loaded from disk, which is no longer valid.
 				TransactionStore.MempoolStore.TryRemove(txId, out _);
 				RememberRejectedForConfirmedConflictNoLock(tx);
-				return result;
-			}
-
-			// Anyone can forge a transaction with our Taproot coins next to a foreign input, because we cannot verify that signature.
-			// Such a transaction must not undo our transactions, so it has to wait for its confirmation.
-			if (signatureCheck == SignatureCheck.Unverifiable && doubleSpentTransactions.Count > 0)
-			{
 				return result;
 			}
 

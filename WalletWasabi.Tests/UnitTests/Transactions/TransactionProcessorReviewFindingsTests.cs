@@ -83,7 +83,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 3 (pre-existing): a forged tx hides a confirmed, unspent Taproot coin.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F3_ForgedTaprootSpendDoesNotHideConfirmedCoinAsync()
 	{
 		using var store = await CreateStoreAsync();
@@ -96,6 +96,42 @@ public class TransactionProcessorReviewFindingsTests
 
 		Assert.False(z.IsSpent(), "Confirmed Taproot coin must not be spent by an unsigned forged tx.");
 		Assert.False(store.TryGetTransaction(forged.GetHash(), out _));
+	}
+
+	// Finding 3: our own coinjoin cannot be verified either, but we signed it, so it must still be accepted unconfirmed.
+	[Fact]
+	public async Task F3b_CoinJoinSignedByUsIsAcceptedUnconfirmedAsync()
+	{
+		using var store = await CreateStoreAsync();
+		var tp = CreateProcessor(store);
+
+		var z = Fund(tp, NewTaprootKey(tp, "Z").P2Taproot, Money.Coins(1m), 100);
+		var coinjoin = Tx([z.Outpoint, RandomOutPoint()], (Money.Coins(0.9m), tp.NewKey("Out").P2wpkhScript), (Money.Coins(0.9m), ExternalScript()));
+		tp.AddSignedByUs(coinjoin.GetHash());
+
+		var result = tp.Process(new SmartTransaction(coinjoin, Height.Mempool));
+
+		Assert.True(result.IsNews);
+		Assert.True(z.IsSpent());
+		Assert.Single(tp.Coins);
+	}
+
+	// Finding 3: after a restart the coinjoin is no longer registered, but it is in our store because we accepted it before.
+	[Fact]
+	public async Task F3c_UnverifiableTransactionFromOurStoreIsAcceptedAsync()
+	{
+		using var store = await CreateStoreAsync();
+		var tp = CreateProcessor(store);
+
+		var z = Fund(tp, NewTaprootKey(tp, "Z").P2Taproot, Money.Coins(1m), 100);
+		var coinjoin = new SmartTransaction(
+			Tx([z.Outpoint, RandomOutPoint()], (Money.Coins(0.9m), tp.NewKey("Out").P2wpkhScript), (Money.Coins(0.9m), ExternalScript())),
+			Height.Mempool);
+		store.AddOrUpdate(coinjoin);
+
+		tp.Process(coinjoin);
+
+		Assert.True(z.IsSpent());
 	}
 
 	// Finding 4 (pre-existing): undoing a tx does not return our other coins that its descendants spent.
