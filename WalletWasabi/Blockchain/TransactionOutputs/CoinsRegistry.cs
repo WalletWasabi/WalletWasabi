@@ -278,42 +278,75 @@ public class CoinsRegistry : ICoinsView
 		return CoinsByTransactionId.TryGetValue(txid, out coins);
 	}
 
-	internal (ICoinsView toRemove, ICoinsView toAdd) Undo(uint256 txId)
+	/// <summary>Undoes the transaction and, recursively, the transactions that spend the coins it created.</summary>
+	/// <returns>The removed coins, the coins that are unspent again and the ids of every undone transaction.</returns>
+	internal (ICoinsView toRemove, ICoinsView toAdd, IReadOnlyList<uint256> undoneTxIds) Undo(uint256 txId)
 	{
 		lock (_lock)
 		{
-			var allCoins = AsAllCoinsViewNoLock();
 			var toRemove = new List<SmartCoin>();
 			var toAdd = new List<SmartCoin>();
+			var undoneTxIds = new List<uint256>();
 
-			// remove recursively the coins created by the transaction
-			foreach (SmartCoin createdCoin in allCoins.CreatedBy(txId))
-			{
-				toRemove.AddRange(RemoveNoLock(createdCoin));
-			}
+			UndoNoLock(txId, toRemove, toAdd, undoneTxIds);
 
-			// destroyed (spent) coins are now (unspent)
-			foreach (SmartCoin destroyedCoin in allCoins.SpentBy(txId))
-			{
-				if (_spentCoins.Remove(destroyedCoin))
-				{
-					destroyedCoin.SpenderTransaction = null;
-					_coins.Add(destroyedCoin);
-					toAdd.Add(destroyedCoin);
-				}
-			}
+			// Undoing a descendant restores the coin it spent, which is removed afterwards with the transaction that created it.
+			toAdd.RemoveAll(toRemove.Contains);
 
-			// The undone transaction neither creates nor spends our coins anymore, so it does not change the balance.
-			// Its entry is already gone if it created coins, but a spend without change still has one.
-			if (!CoinsByTransactionId.ContainsKey(txId))
-			{
-				TransactionAmountsByTxid.Remove(txId);
-			}
-
-			InvalidateSnapshot = true;
-
-			return (new CoinsView(toRemove), new CoinsView(toAdd));
+			return (new CoinsView(toRemove), new CoinsView(toAdd), undoneTxIds);
 		}
+	}
+
+	private void UndoNoLock(uint256 txId, List<SmartCoin> toRemove, List<SmartCoin> toAdd, List<uint256> undoneTxIds)
+	{
+		if (undoneTxIds.Contains(txId))
+		{
+			return;
+		}
+
+		undoneTxIds.Add(txId);
+
+		// First undo the transactions spending the coins this one created, so their other inputs are unspent again.
+		// They can spend other coins of ours even if they do not create any.
+		var spenderTxIds = AsAllCoinsViewNoLock()
+			.CreatedBy(txId)
+			.Select(x => x.SpenderTransaction?.GetHash())
+			.OfType<uint256>()
+			.Distinct()
+			.ToList();
+
+		foreach (var spenderTxId in spenderTxIds)
+		{
+			UndoNoLock(spenderTxId, toRemove, toAdd, undoneTxIds);
+		}
+
+		var allCoins = AsAllCoinsViewNoLock();
+
+		// remove recursively the coins created by the transaction
+		foreach (SmartCoin createdCoin in allCoins.CreatedBy(txId))
+		{
+			toRemove.AddRange(RemoveNoLock(createdCoin));
+		}
+
+		// destroyed (spent) coins are now (unspent)
+		foreach (SmartCoin destroyedCoin in allCoins.SpentBy(txId))
+		{
+			if (_spentCoins.Remove(destroyedCoin))
+			{
+				destroyedCoin.SpenderTransaction = null;
+				_coins.Add(destroyedCoin);
+				toAdd.Add(destroyedCoin);
+			}
+		}
+
+		// The undone transaction neither creates nor spends our coins anymore, so it does not change the balance.
+		// Its entry is already gone if it created coins, but a spend without change still has one.
+		if (!CoinsByTransactionId.ContainsKey(txId))
+		{
+			TransactionAmountsByTxid.Remove(txId);
+		}
+
+		InvalidateSnapshot = true;
 	}
 
 	public IReadOnlyList<SmartCoin> GetMyInputs(SmartTransaction transaction)

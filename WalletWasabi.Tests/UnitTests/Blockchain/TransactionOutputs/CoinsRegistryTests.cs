@@ -218,7 +218,7 @@ public class CoinsRegistryTests
 				Assert.True(Coins.IsKnown(tx2.GetHash()));
 
 				// First undo tx1 which should transitively undo tx2.
-				(ICoinsView toRemove, ICoinsView toAdd) = Coins.Undo(tx1.GetHash());
+				(ICoinsView toRemove, ICoinsView toAdd, _) = Coins.Undo(tx1.GetHash());
 
 				Assert.True(Coins.IsKnown(tx0.GetHash()));
 				Assert.False(Coins.IsKnown(tx1.GetHash()));
@@ -342,7 +342,7 @@ public class CoinsRegistryTests
 			// Undo tx1.
 			{
 				// First undo tx1 which should transitively undo tx2.
-				(ICoinsView toRemove, ICoinsView toAdd) = Coins.Undo(tx1.GetHash());
+				(ICoinsView toRemove, ICoinsView toAdd, _) = Coins.Undo(tx1.GetHash());
 
 				AssertTransactionAmount(tx0, expectedAmount: tx0CreditingAmount);
 				AssertNoTransactionAmount(tx1);

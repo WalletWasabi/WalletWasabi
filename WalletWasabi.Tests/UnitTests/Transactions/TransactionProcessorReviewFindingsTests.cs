@@ -98,7 +98,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 4 (pre-existing): undoing a tx does not return our other coins that its descendants spent.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F4_UndoRestoresCoinsSpentByDescendantsAsync()
 	{
 		using var store = await CreateStoreAsync();
@@ -127,7 +127,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 4, no-change variant: the evicted descendant stays in the MempoolStore.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F4b_UndoEvictsNoChangeDescendantFromMempoolStoreAsync()
 	{
 		using var store = await CreateStoreAsync();

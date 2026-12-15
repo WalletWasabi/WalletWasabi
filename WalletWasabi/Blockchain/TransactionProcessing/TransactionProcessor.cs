@@ -157,7 +157,7 @@ public class TransactionProcessor(
 				tx.SetReplacement();
 			}
 
-			var undoneDescendantCoins = new List<SmartCoin>();
+			var undoneTxIds = new HashSet<uint256>();
 			if (tx.Height == Height.Mempool)
 			{
 				// if the received transaction is spending at least one input already
@@ -168,7 +168,8 @@ public class TransactionProcessor(
 					// Undo the replaced transactions by removing the coins they created (if other coin
 					// spends it, remove that too and so on) and restoring those that they replaced.
 					// After undoing the replaced transactions it will process the replacement transaction.
-					var (replaced, restored) = Coins.Undo(replacedTxId);
+					var (replaced, restored, undone) = Coins.Undo(replacedTxId);
+					undoneTxIds.UnionWith(undone);
 
 					result.ReplacedCoins.AddRange(replaced);
 					result.RestoredCoins.AddRange(restored);
@@ -183,7 +184,8 @@ public class TransactionProcessor(
 				{
 					var unconfirmedDoubleSpentTxId = doubleSpentTx.GetHash();
 					var isReplacement = TransactionStore.MempoolStore.TryGetTransaction(unconfirmedDoubleSpentTxId, out var replacedTx) && replacedTx.IsReplacement;
-					var (replaced, restored) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					var (replaced, restored, undone) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					undoneTxIds.UnionWith(undone);
 					result.RestoredCoins.AddRange(restored);
 
 					if (isReplacement)
@@ -193,7 +195,6 @@ public class TransactionProcessor(
 					else
 					{
 						isDoubleSpend = true;
-						undoneDescendantCoins.AddRange(replaced);
 					}
 				}
 
@@ -206,13 +207,8 @@ public class TransactionProcessor(
 			// Undoing a child first restores the coin that undoing its parent then removes.
 			result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
 
-			// Recursively double spent transactions could be here.
-			foreach (var doubleSpentTx in result.ReplacedCoins.Concat(undoneDescendantCoins).Select(coin => coin.Transaction))
-			{
-				doubleSpentTransactions.Add(doubleSpentTx);
-			}
-
-			foreach (var replacedTransactionId in doubleSpentTransactions.Select(x => x.GetHash()))
+			// The undone transactions include their descendants, which can be spends without outputs of ours.
+			foreach (var replacedTransactionId in doubleSpentTransactions.Select(x => x.GetHash()).Concat(undoneTxIds))
 			{
 				TransactionStore.MempoolStore.TryRemove(replacedTransactionId, out _);
 			}
