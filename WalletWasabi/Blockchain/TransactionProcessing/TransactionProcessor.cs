@@ -23,6 +23,15 @@ public class TransactionProcessor(
 	public AllTransactionStore TransactionStore { get; } = transactionStore;
 	private readonly MemoryCache<uint256, bool> _aware = new(AwareExpiration);
 
+	private const int MaxRejectedForConfirmedConflict = 1_000;
+
+	/// <summary>
+	/// Unconfirmed transactions ignored because they conflict with a confirmed transaction. The block of that transaction can be
+	/// reorged out, and peers do not relay them again, so they are processed again after a reorg.
+	/// </summary>
+	/// <remarks>Guarded by <see cref="Lock"/>.</remarks>
+	private readonly Dictionary<uint256, (SmartTransaction Transaction, DateTimeOffset ExpiresAt)> _rejectedForConfirmedConflict = new();
+
 	public KeyManager KeyManager { get; } = keyManager;
 
 	public CoinsRegistry Coins { get; } = new();
@@ -150,6 +159,7 @@ public class TransactionProcessor(
 			{
 				// It can be a stale transaction loaded from disk, which is no longer valid.
 				TransactionStore.MempoolStore.TryRemove(txId, out _);
+				RememberRejectedForConfirmedConflictNoLock(tx);
 				return result;
 			}
 
@@ -372,5 +382,37 @@ public class TransactionProcessor(
 	public void UndoBlock(ChainHeight blockHeight)
 	{
 		Coins.SwitchToUnconfirmFromBlock(blockHeight);
+	}
+
+	/// <summary>
+	/// Processes again the unconfirmed transactions that were ignored because they conflicted with a confirmed transaction.
+	/// Call it after a reorg, once the transactions of the invalid block are unconfirmed again.
+	/// </summary>
+	public IEnumerable<ProcessedResult> ProcessRejectedAfterReorg()
+	{
+		List<SmartTransaction> txs;
+		lock (Lock)
+		{
+			var now = DateTimeOffset.UtcNow;
+			txs = _rejectedForConfirmedConflict.Values.Where(x => x.ExpiresAt > now).Select(x => x.Transaction).ToList();
+			_rejectedForConfirmedConflict.Clear();
+		}
+
+		// The ones that still conflict with a confirmed transaction are remembered again.
+		return Process(txs);
+	}
+
+	private void RememberRejectedForConfirmedConflictNoLock(SmartTransaction tx)
+	{
+		var now = DateTimeOffset.UtcNow;
+		foreach (var expired in _rejectedForConfirmedConflict.Where(x => x.Value.ExpiresAt <= now).Select(x => x.Key).ToList())
+		{
+			_rejectedForConfirmedConflict.Remove(expired);
+		}
+
+		if (_rejectedForConfirmedConflict.Count < MaxRejectedForConfirmedConflict)
+		{
+			_rejectedForConfirmedConflict[tx.GetHash()] = (tx, now + AwareExpiration);
+		}
 	}
 }

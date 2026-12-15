@@ -153,6 +153,7 @@ public class WalletFilterProcessor : BackgroundService
 				_keyManager.SetMaxBestHeight(newBestHeight);
 				_transactionProcessor.UndoBlock(invalidBlockHeight);
 				_transactionStore.ReleaseToMempoolFromBlock(invalidBlockHash);
+				_transactionProcessor.ProcessRejectedAfterReorg();
 				_blockFilterIterator.RemoveNewerThan(newBestHeight);
 			}
 		}

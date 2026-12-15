@@ -47,7 +47,7 @@ public class TransactionProcessorReviewFindingsTests
 
 	// Finding 2 (important): during a reorg race, the real conflicting tx is ignored and cached in _aware,
 	// so Wallet.Mempool_TransactionReceived never processes it again.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F2_ConflictRejectedBeforeReorgIsHandledIsNotLostAsync()
 	{
 		using var store = await CreateStoreAsync();
@@ -71,6 +71,7 @@ public class TransactionProcessorReviewFindingsTests
 		// Reorg is handled (same calls as WalletFilterProcessor.ReorgedAsync).
 		tp.UndoBlock(new Height.ChainHeight(100));
 		store.ReleaseToMempoolFromBlock(blockHash);
+		tp.ProcessRejectedAfterReorg();
 
 		// M is relayed again; Wallet.Mempool_TransactionReceived only processes it if not aware.
 		if (!tp.IsAware(m.GetHash()))
