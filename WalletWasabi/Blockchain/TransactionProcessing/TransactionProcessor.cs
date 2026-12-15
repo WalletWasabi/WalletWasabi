@@ -89,17 +89,18 @@ public class TransactionProcessor(
 			return result;
 		}
 
+		uint256 txId = tx.GetHash();
+		var myInputs = Coins.GetMyInputs(tx);
+
 		// Reject what consensus rejects (duplicate inputs, for example) before it can corrupt the coins registry.
-		if (!tx.Confirmed && tx.Transaction.Check() != TransactionCheckResult.Success)
+		// Most relayed transactions are not ours, so only pay for the check when the transaction touches the wallet.
+		if (!tx.Confirmed && TouchesWallet(tx.Transaction, myInputs) && tx.Transaction.Check() != TransactionCheckResult.Success)
 		{
 			return result;
 		}
 
-		uint256 txId = tx.GetHash();
-
 		// Unconfirmed transactions come from untrusted peers, so never let one spend our coins without our signatures.
 		// Context: https://github.com/spesmilo/electrum/security/advisories/GHSA-6jp4-8v48-cc5v
-		var myInputs = Coins.GetMyInputs(tx);
 		if (!tx.Confirmed && !AreSignaturesValid(tx.Transaction, myInputs))
 		{
 			return result;
@@ -307,6 +308,12 @@ public class TransactionProcessor(
 			}
 		}
 	}
+
+	/// <returns><c>true</c> if the transaction spends our coins, conflicts with one of our transactions or pays to our keys.</returns>
+	private bool TouchesWallet(Transaction tx, IReadOnlyList<SmartCoin> myInputs) =>
+		myInputs.Count != 0
+		|| tx.Inputs.Any(input => Coins.TryGetCoinsByInputPrevOut(input.PrevOut, out _))
+		|| tx.Outputs.Any(output => KeyManager.TryGetKeyForScriptPubKey(output.ScriptPubKey, out _));
 
 	private static bool AreSignaturesValid(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
 	{
