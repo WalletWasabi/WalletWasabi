@@ -24,7 +24,7 @@ public class TransactionProcessorReviewFindingsTests
 
 	// Finding 1 (important): a forged tx that spends one of our Taproot coins plus a foreign input
 	// undoes our pending no-change payment and makes its other input look spendable.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F1_ForgedTaprootSpendDoesNotUndoOurPendingNoChangePaymentAsync()
 	{
 		using var store = await CreateStoreAsync();

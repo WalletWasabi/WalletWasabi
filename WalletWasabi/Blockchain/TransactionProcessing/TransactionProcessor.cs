@@ -101,7 +101,8 @@ public class TransactionProcessor(
 
 		// Unconfirmed transactions come from untrusted peers, so never let one spend our coins without our signatures.
 		// Context: https://github.com/spesmilo/electrum/security/advisories/GHSA-6jp4-8v48-cc5v
-		if (!tx.Confirmed && !AreSignaturesValid(tx.Transaction, myInputs))
+		var signatureCheck = tx.Confirmed ? SignatureCheck.Valid : CheckSignatures(tx.Transaction, myInputs);
+		if (signatureCheck == SignatureCheck.Invalid)
 		{
 			return result;
 		}
@@ -149,6 +150,13 @@ public class TransactionProcessor(
 			{
 				// It can be a stale transaction loaded from disk, which is no longer valid.
 				TransactionStore.MempoolStore.TryRemove(txId, out _);
+				return result;
+			}
+
+			// Anyone can forge a transaction with our Taproot coins next to a foreign input, because we cannot verify that signature.
+			// Such a transaction must not undo our transactions, so it has to wait for its confirmation.
+			if (signatureCheck == SignatureCheck.Unverifiable && doubleSpentTransactions.Count > 0)
+			{
 				return result;
 			}
 
@@ -316,7 +324,16 @@ public class TransactionProcessor(
 		|| tx.Inputs.Any(input => Coins.TryGetCoinsByInputPrevOut(input.PrevOut, out _))
 		|| tx.Outputs.Any(output => KeyManager.TryGetKeyForScriptPubKey(output.ScriptPubKey, out _));
 
-	private static bool AreSignaturesValid(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
+	private enum SignatureCheck
+	{
+		Valid,
+		Invalid,
+
+		/// <summary>The transaction spends Taproot coins of ours next to foreign inputs, so their signatures cannot be verified.</summary>
+		Unverifiable
+	}
+
+	private static SignatureCheck CheckSignatures(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
 	{
 		var myCoins = myInputs.DistinctBy(x => x.Outpoint).ToDictionary(x => x.Outpoint, x => x.Coin);
 		var allInputsAreMine = tx.Inputs.All(x => myCoins.ContainsKey(x.PrevOut));
@@ -324,12 +341,27 @@ public class TransactionProcessor(
 			? tx.PrecomputeTransactionData(tx.Inputs.Select(x => myCoins[x.PrevOut].TxOut).ToArray())
 			: tx.PrecomputeTransactionData();
 
-		// Taproot signatures commit to every spent output, so we can only verify them when all the inputs are ours.
-		// We never RBF a transaction with foreign inputs, so skipping those cannot trick us into signing a payment.
-		return tx.Inputs.AsIndexedInputs().All(input =>
-			!myCoins.TryGetValue(input.PrevOut, out var coin)
-			|| (!allInputsAreMine && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot))
-			|| input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _));
+		var check = SignatureCheck.Valid;
+		foreach (var input in tx.Inputs.AsIndexedInputs())
+		{
+			if (!myCoins.TryGetValue(input.PrevOut, out var coin))
+			{
+				continue;
+			}
+
+			// Taproot signatures commit to every spent output, so we can only verify them when all the inputs are ours.
+			// We never RBF a transaction with foreign inputs, so skipping those cannot trick us into signing a payment.
+			if (!allInputsAreMine && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot))
+			{
+				check = SignatureCheck.Unverifiable;
+			}
+			else if (!input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _))
+			{
+				return SignatureCheck.Invalid;
+			}
+		}
+
+		return check;
 	}
 
 	private bool CanBeConsideredDustAttack(TxOut output, HdPubKey hdPubKey, bool weAreAmongTheSender) =>
