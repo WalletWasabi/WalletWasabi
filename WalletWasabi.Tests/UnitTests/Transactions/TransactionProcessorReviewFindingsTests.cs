@@ -263,6 +263,33 @@ public class TransactionProcessorReviewFindingsTests
 		Assert.False(store.MempoolStore.TryGetTransaction(x.GetHash(), out _));
 	}
 
+	// Finding 9 (nit): a replacement that conflicts with a parent and its child must not report the parent's coin as restored,
+	// whatever the order the conflicting transactions are undone.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task F9_ReplacingParentAndChildDoesNotRestoreRemovedCoinAsync(bool childFirst)
+	{
+		using var store = await CreateStoreAsync();
+		var tp = CreateProcessor(store);
+
+		var x1 = RandomOutPoint();
+		var x2 = RandomOutPoint();
+		tp.Process(new SmartTransaction(Tx([x1], (Money.Coins(1m), tp.NewKey("A").P2wpkhScript)), Height.Mempool));
+		var a = Assert.Single(tp.Coins);
+
+		var child = Sign(Tx([a.Outpoint, x2], (Money.Coins(1.5m), tp.NewKey("B").P2wpkhScript)), [a.Coin], tp.KeyManager);
+		Assert.True(tp.Process(new SmartTransaction(child, Height.Mempool)).IsNews);
+		Assert.True(a.IsSpent());
+
+		OutPoint[] inputs = childFirst ? [x2, x1] : [x1, x2];
+		var result = tp.Process(new SmartTransaction(Tx(inputs, (Money.Coins(1.9m), ExternalScript())), Height.Mempool));
+
+		Assert.Empty(tp.Coins);
+		Assert.Contains(result.ReplacedCoins, x => x.Outpoint == a.Outpoint);
+		Assert.DoesNotContain(result.RestoredCoins, x => x.Outpoint == a.Outpoint);
+	}
+
 	private static HdPubKey NewTaprootKey(TransactionProcessor tp, string label) =>
 		tp.KeyManager.GenerateNewKey(label, KeyState.Clean, isInternal: true, ScriptPubKeyType.TaprootBIP86);
 
