@@ -146,6 +146,8 @@ public class TransactionProcessor(
 			// An unconfirmed transaction cannot replace or double-spend an already-confirmed transaction.
 			if (!tx.Confirmed && doubleSpentTransactions.Any(x => x.Confirmed))
 			{
+				// It can be a stale transaction loaded from disk, which is no longer valid.
+				TransactionStore.MempoolStore.TryRemove(txId, out _);
 				return result;
 			}
 

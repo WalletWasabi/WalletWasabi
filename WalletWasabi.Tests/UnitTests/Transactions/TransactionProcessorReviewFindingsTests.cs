@@ -241,7 +241,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 8 (nit): a stale tx loaded from disk is ignored but kept in the MempoolStore.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F8_StaleTxConflictingWithConfirmedIsRemovedFromMempoolStoreAsync()
 	{
 		using var store = await CreateStoreAsync();
