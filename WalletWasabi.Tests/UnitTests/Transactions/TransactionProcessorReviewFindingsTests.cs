@@ -185,7 +185,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 6 (pre-existing): a confirmed conflict leaves our other coins spent by the evicted no-change tx.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F6_ConfirmedConflictRestoresOtherInputsOfEvictedSpendAsync()
 	{
 		using var store = await CreateStoreAsync();
@@ -206,7 +206,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 6, duplicates: SuccessfullyDoubleSpentCoins lists every coin once per conflicting tx.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F6b_SuccessfullyDoubleSpentCoinsHasNoDuplicatesAsync()
 	{
 		using var store = await CreateStoreAsync();

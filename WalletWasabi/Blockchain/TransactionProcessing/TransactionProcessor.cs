@@ -157,6 +157,7 @@ public class TransactionProcessor(
 				tx.SetReplacement();
 			}
 
+			var undoneDescendantCoins = new List<SmartCoin>();
 			if (tx.Height == Height.Mempool)
 			{
 				// if the received transaction is spending at least one input already
@@ -172,37 +173,41 @@ public class TransactionProcessor(
 					result.ReplacedCoins.AddRange(replaced);
 					result.RestoredCoins.AddRange(restored);
 				}
-
-				// Undoing a child first restores the coin that undoing its parent then removes.
-				result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
 			}
 			else // new confirmation always enjoys priority
 			{
+				// Every unconfirmed transaction that conflicts with a confirmed one is invalid now, so undo all of them.
+				// That also returns their other inputs, which are spendable again.
+				var isDoubleSpend = false;
 				foreach (var doubleSpentTx in doubleSpentTransactions)
 				{
 					var unconfirmedDoubleSpentTxId = doubleSpentTx.GetHash();
-					if (TransactionStore.MempoolStore.TryGetTransaction(unconfirmedDoubleSpentTxId, out var replacedTx) && replacedTx.IsReplacement)
-					{
-						var (replaced, restored) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					var isReplacement = TransactionStore.MempoolStore.TryGetTransaction(unconfirmedDoubleSpentTxId, out var replacedTx) && replacedTx.IsReplacement;
+					var (replaced, restored) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					result.RestoredCoins.AddRange(restored);
 
+					if (isReplacement)
+					{
 						result.ReplacedCoins.AddRange(replaced);
-						result.RestoredCoins.AddRange(restored);
 					}
 					else
 					{
-						// remove double spent spenders recursively (if other coin spends it, remove that too and so on), will add later if they came to our keys
-						foreach (var doubleSpentTxid in doubleSpentSpenders.Select(x => x.TransactionId).Distinct())
-						{
-							Coins.Undo(doubleSpentTxid);
-						}
-
-						result.SuccessfullyDoubleSpentCoins.AddRange(doubleSpentSpenders);
+						isDoubleSpend = true;
+						undoneDescendantCoins.AddRange(replaced);
 					}
+				}
+
+				if (isDoubleSpend)
+				{
+					result.SuccessfullyDoubleSpentCoins.AddRange(doubleSpentSpenders.Distinct());
 				}
 			}
 
+			// Undoing a child first restores the coin that undoing its parent then removes.
+			result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
+
 			// Recursively double spent transactions could be here.
-			foreach (var doubleSpentTx in result.ReplacedCoins.Select(coin => coin.Transaction))
+			foreach (var doubleSpentTx in result.ReplacedCoins.Concat(undoneDescendantCoins).Select(coin => coin.Transaction))
 			{
 				doubleSpentTransactions.Add(doubleSpentTx);
 			}
