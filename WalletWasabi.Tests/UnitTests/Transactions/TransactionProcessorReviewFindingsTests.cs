@@ -223,7 +223,7 @@ public class TransactionProcessorReviewFindingsTests
 	}
 
 	// Finding 7 (nit): cancelling a no-change payment leaves a stale amount in TransactionAmountsByTxid.
-	[Fact(Skip = "Not fixed yet")]
+	[Fact]
 	public async Task F7_CancellingNoChangePaymentKeepsBalanceRightAsync()
 	{
 		using var store = await CreateStoreAsync();

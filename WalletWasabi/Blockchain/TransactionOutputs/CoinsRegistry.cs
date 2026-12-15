@@ -303,6 +303,13 @@ public class CoinsRegistry : ICoinsView
 				}
 			}
 
+			// The undone transaction neither creates nor spends our coins anymore, so it does not change the balance.
+			// Its entry is already gone if it created coins, but a spend without change still has one.
+			if (!CoinsByTransactionId.ContainsKey(txId))
+			{
+				TransactionAmountsByTxid.Remove(txId);
+			}
+
 			InvalidateSnapshot = true;
 
 			return (new CoinsView(toRemove), new CoinsView(toAdd));
