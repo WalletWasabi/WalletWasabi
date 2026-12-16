@@ -43,7 +43,7 @@ public class AliceClient
 		RoundState roundState,
 		ArenaClient arenaClient,
 		SmartCoin coin,
-		IKeyChain keyChain,
+		ISigner keyChain,
 		RoundStateProvider roundStatusProvider,
 		CancellationToken unregisterCancellationToken,
 		CancellationToken registrationCancellationToken,
@@ -86,7 +86,7 @@ public class AliceClient
 		return aliceClient;
 	}
 
-	private static async Task<AliceClient> RegisterInputAsync(RoundState roundState, ArenaClient arenaClient, SmartCoin coin, IKeyChain keyChain, CancellationToken cancellationToken)
+	private static async Task<AliceClient> RegisterInputAsync(RoundState roundState, ArenaClient arenaClient, SmartCoin coin, ISigner keyChain, CancellationToken cancellationToken)
 	{
 		var ownershipProof = keyChain.GetOwnershipProof(
 			coin,
@@ -188,7 +188,7 @@ public class AliceClient
 		Logger.LogInfo(FormatLog("Inputs removed.", this));
 	}
 
-	public async Task SignTransactionAsync(PSBT unsignedPsbt, IKeyChain keyChain, CancellationToken cancellationToken)
+	public async Task SignTransactionAsync(PSBT unsignedPsbt, ISigner keyChain, CancellationToken cancellationToken)
 	{
 		await _arenaClient.SignTransactionAsync(RoundId, SmartCoin.Coin, keyChain, unsignedPsbt, cancellationToken).ConfigureAwait(false);
 

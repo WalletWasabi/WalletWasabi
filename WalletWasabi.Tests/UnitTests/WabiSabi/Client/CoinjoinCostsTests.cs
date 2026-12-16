@@ -154,7 +154,7 @@ public class CoinjoinCostsTests
 	{
 		private readonly CoinJoinInputCommitmentData _commitment;
 		private readonly KeyManager _keyManager;
-		private readonly IKeyChain _keyChain;
+		private readonly ISigner _keyChain;
 		private ConstructionState _state;
 
 		public CoinjoinBuilder()

@@ -2,7 +2,7 @@ using WalletWasabi.Wallets.SilentPayment;
 
 namespace WalletWasabi.WabiSabi.Client;
 
-public class KeyChain : IKeyChain
+public class KeyChain : ISigner
 {
 	public KeyChain(KeyManager keyManager, string password)
 	{

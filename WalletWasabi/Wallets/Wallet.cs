@@ -114,7 +114,7 @@ public class Wallet : BackgroundService
 	public bool IsLoggedIn { get; private set; }
 	public string Password { get; set; }
 
-	public IKeyChain? KeyChain { get; private set; }
+	public ISigner? KeyChain { get; private set; }
 
 	public IDestinationProvider DestinationProvider { get; }
 

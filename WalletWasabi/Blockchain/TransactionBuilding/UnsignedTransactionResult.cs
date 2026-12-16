@@ -21,7 +21,7 @@ public class UnsignedTransactionResult(
 	/// </summary>
 	/// <param name="keyChain">The key chain to use for signing.</param>
 	/// <returns>A <see cref="SignedTransactionResult"/> with the signed transaction ready for broadcast.</returns>
-	public SignedTransactionResult Sign(IKeyChain keyChain)
+	public SignedTransactionResult Sign(ISigner keyChain)
 	{
 		var signedPsbt = keyChain.Sign(Psbt);
 		signedPsbt.Finalize();

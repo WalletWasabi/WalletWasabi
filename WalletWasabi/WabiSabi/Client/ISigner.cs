@@ -1,6 +1,6 @@
 namespace WalletWasabi.WabiSabi.Client;
 
-public interface IKeyChain
+public interface ISigner
 {
 	OwnershipProof GetOwnershipProof(IDestination destination, CoinJoinInputCommitmentData committedData);
 

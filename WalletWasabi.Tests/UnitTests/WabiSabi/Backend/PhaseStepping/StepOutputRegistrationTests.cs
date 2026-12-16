@@ -205,7 +205,7 @@ public class StepOutputRegistrationTests
 	}
 
 	private async Task<(Round Round, ArenaClient ArenaClient, AliceClient[] alices)>
-			CreateRoundWithTwoConfirmedConnectionsAsync(Arena arena, IKeyChain keyChain, SmartCoin coin1, SmartCoin coin2)
+			CreateRoundWithTwoConfirmedConnectionsAsync(Arena arena, ISigner keyChain, SmartCoin coin1, SmartCoin coin2)
 	{
 		using CancellationTokenSource cancellationTokenSource = new(TestTimeout);
 		var token = cancellationTokenSource.Token;

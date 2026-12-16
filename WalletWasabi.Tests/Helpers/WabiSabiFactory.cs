@@ -305,13 +305,13 @@ public static class WabiSabiFactory
 			InsecureRandom.Instance);
 	}
 
-	public static (IKeyChain, SmartCoin, SmartCoin) CreateCoinKeyPairs(KeyManager? keyManager = null)
+	public static (ISigner, SmartCoin, SmartCoin) CreateCoinKeyPairs(KeyManager? keyManager = null)
 	{
 		var (keyChain, coins) = CreateCoinKeyPairs(2, keyManager);
 		return (keyChain, coins[0], coins[1]);
 	}
 
-	public static (IKeyChain, SmartCoin[]) CreateCoinKeyPairs(int number, KeyManager? keyManager = null)
+	public static (ISigner, SmartCoin[]) CreateCoinKeyPairs(int number, KeyManager? keyManager = null)
 	{
 		var km = keyManager ?? ServiceFactory.CreateKeyManager("");
 		var keyChain = new KeyChain(km, "");
@@ -340,7 +340,7 @@ public static class WabiSabiFactory
 
 	public static CoinJoinClient CreateTestCoinJoinClient(
 		Func<string, IWabiSabiApiRequestHandler> apiClientFactory,
-		IKeyChain keyChain,
+		ISigner keyChain,
 		OutputProvider outputProvider,
 		RoundStateProvider roundStateProvider,
 		bool redCoinIsolation)
@@ -402,7 +402,7 @@ public static class WabiSabiFactory
 
 public class TestableCoinJoinClient(
 	Func<string, IWabiSabiApiRequestHandler> arenaRequestHandlerFactory,
-	IKeyChain keyChain,
+	ISigner keyChain,
 	OutputProvider outputProvider,
 	RoundStateProvider roundStatusProvider,
 	CoinSelector coinSelector,

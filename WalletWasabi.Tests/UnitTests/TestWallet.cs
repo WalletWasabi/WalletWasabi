@@ -14,7 +14,7 @@ using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 
 namespace WalletWasabi.Tests.UnitTests;
 
-public class TestWallet : IKeyChain, IDestinationProvider
+public class TestWallet : ISigner, IDestinationProvider
 {
 	public TestWallet(string name, IRPCClient rpc)
 	{
