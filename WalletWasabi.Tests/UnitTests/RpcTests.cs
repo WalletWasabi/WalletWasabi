@@ -105,7 +105,7 @@ public class RpcTests
 	}
 
 	[Fact]
-	public void BuildTransactionWithFees()
+	public async Task BuildTransactionWithFeesAsync()
 	{
 		var service = new WasabiJsonRpcService(null!);
 		var paymentInfo = new PaymentInfo
@@ -115,25 +115,25 @@ public class RpcTests
 			Label = "Cesar"
 		};
 
-		void BuildTransaction(int? feeTarget = null, decimal? feeRate = null) =>
-			service.BuildTransaction(new[] { paymentInfo }, [], feeTarget, feeRate);
+		Task<string> BuildTransactionAsync(int? feeTarget = null, decimal? feeRate = null) =>
+			service.BuildTransactionAsync(new[] { paymentInfo }, [], feeTarget, feeRate);
 
 		// No fee information is provided
-		Assert.Throws<ArgumentException>(() => BuildTransaction());
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync());
 
 		// Invalid feeTarget (out of range)
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeTarget: -4));
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeTarget: 0));
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeTarget: 2000));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeTarget: -4));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeTarget: 0));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeTarget: 2000));
 
 		// Invalid feeRate (out of range)
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeRate: 0));
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeRate: 20_000));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeRate: 0));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeRate: 20_000));
 
 		// Contradictory fee information (both feeRate and feeTarget are present)
-		Assert.Throws<ArgumentException>(() => BuildTransaction(feeRate: 20, feeTarget: 8));
-		Assert.Throws<InvalidOperationException>(() => BuildTransaction(feeRate: 20));
-		Assert.Throws<InvalidOperationException>(() => BuildTransaction(feeTarget: 1008));
+		await Assert.ThrowsAsync<ArgumentException>(() => BuildTransactionAsync(feeRate: 20, feeTarget: 8));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => BuildTransactionAsync(feeRate: 20));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => BuildTransactionAsync(feeTarget: 1008));
 	}
 
 	[Fact]

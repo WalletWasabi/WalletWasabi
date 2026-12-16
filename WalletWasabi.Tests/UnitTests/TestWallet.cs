@@ -96,7 +96,7 @@ public class TestWallet : ISigner, IDestinationProvider
 				ScriptPubKeyType.Segwit);
 	}
 
-	public PSBT Sign(PSBT psbt)
+	public Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken)
 	{
 		foreach (var input in psbt.Inputs)
 		{
@@ -114,7 +114,7 @@ public class TestWallet : ISigner, IDestinationProvider
 			psbt.SignWithKeys(extKey.PrivateKey.GetBitcoinSecret(Rpc.Network));
 		}
 
-		return psbt;
+		return Task.FromResult(psbt);
 	}
 
 	public void TrySetScriptStates(KeyState state, IEnumerable<Script> scripts)

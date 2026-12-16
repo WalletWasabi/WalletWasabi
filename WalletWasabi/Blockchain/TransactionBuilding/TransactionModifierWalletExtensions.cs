@@ -9,9 +9,10 @@ namespace WalletWasabi.Blockchain.TransactionBuilding;
 
 public static class TransactionModifierWalletExtensions
 {
-	public static SignedTransactionResult CancelTransaction(
+	public static async Task<SignedTransactionResult> CancelTransactionAsync(
 		this Wallet wallet,
-		SmartTransaction transactionToCancel)
+		SmartTransaction transactionToCancel,
+		CancellationToken cancellationToken)
 	{
 		var keyManager = wallet.KeyManager;
 		var network = wallet.Network;
@@ -53,7 +54,7 @@ public static class TransactionModifierWalletExtensions
 		while (cancelTransaction.Psbt.TryGetVirtualSize(out var vsize) && originalFee + minRelayFeeRate.GetFee(vsize) >= cancelTransaction.Fee);
 
 		// Sign after the loop to avoid unnecessary signing iterations
-		var signedCancelTransaction = cancelTransaction.Sign(keyChain);
+		var signedCancelTransaction = await cancelTransaction.SignAsync(keyChain, cancellationToken).ConfigureAwait(false);
 
 		signedCancelTransaction.Transaction.SetCancellation();
 
@@ -199,7 +200,7 @@ public static class TransactionModifierWalletExtensions
 			allowedInputs: allowedInputs,
 			allowDoubleSpend: true);
 		var keyChain = wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
-		var rbf = unsignedRbf.Sign(keyChain);
+		var rbf = await unsignedRbf.SignAsync(keyChain, cancellationToken).ConfigureAwait(false);
 
 		rbf.Transaction.Labels = LabelsArray.Merge(rbf.Transaction.Labels, transactionToSpeedUp.Labels);
 
@@ -355,7 +356,7 @@ public static class TransactionModifierWalletExtensions
 			LabelsArray.Empty,
 			cpfpFeeRate,
 			allowedInputs);
-		var cpfp = unsignedCpfp.Sign(keyChain);
+		var cpfp = await unsignedCpfp.SignAsync(keyChain, cancellationToken).ConfigureAwait(false);
 
 		cpfp.Transaction.SetSpeedup();
 

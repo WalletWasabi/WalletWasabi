@@ -140,14 +140,14 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 		return (speedUpResult, areWePayingTheFee);
 	}
 
-	public CancellingTransaction CreateCancellingTransaction(RegularTransactionModel transaction)
+	public async Task<CancellingTransaction> CreateCancellingTransactionAsync(RegularTransactionModel transaction, CancellationToken cancellationToken)
 	{
 		if (!_wallet.TransactionStore.TryGetTransaction(transaction.Id, out var targetTransaction))
 		{
 			throw new InvalidOperationException($"Transaction not found! ID: {transaction.Id}");
 		}
 
-		var cancellingTransaction = _wallet.CancelTransaction(targetTransaction);
+		var cancellingTransaction = await _wallet.CancelTransactionAsync(targetTransaction, cancellationToken);
 
 		return new CancellingTransaction(transaction, cancellingTransaction, _walletModel.AmountProvider.Create(cancellingTransaction.Fee));
 	}

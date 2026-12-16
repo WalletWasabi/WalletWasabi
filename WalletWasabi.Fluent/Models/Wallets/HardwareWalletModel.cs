@@ -1,10 +1,8 @@
 using System.Threading.Tasks;
 using System.Threading;
-using WalletWasabi.Blockchain.TransactionBuilding;
-using WalletWasabi.Hwi;
 using WalletWasabi.Wallets;
-using WalletWasabi.Extensions;
 using WalletWasabi.Logging;
+using WalletWasabi.WabiSabi.Client;
 
 namespace WalletWasabi.Fluent.Models.Wallets;
 
@@ -16,34 +14,17 @@ internal class HardwareWalletModel : WalletModel, IHardwareWalletModel
 		{
 			throw new InvalidOperationException($"Wallet '{wallet.WalletName}' is not a hardware wallet. Cannot initialize instance of type HardwareWalletModel.");
 		}
+
+		_signer = new HardwareWalletSigner(wallet.Network, wallet.KeyManager.MasterFingerprint.Value);
 	}
+
+	private readonly ISigner _signer;
 
 	public async Task<bool> AuthorizeTransactionAsync(TransactionAuthorizationInfo transactionAuthorizationInfo)
 	{
 		try
 		{
-			var client = new HwiClient(Wallet.Network);
-
-			TimeSpan baseTimeout = TimeSpan.FromMinutes(3);
-
-			// Define the additional timeout increment as a TimeSpan for every 10 inputs.
-			TimeSpan additionalTimeoutPer10Inputs = TimeSpan.FromMinutes(1);
-			int inputCount = transactionAuthorizationInfo.UnsignedResult.Transaction.WalletInputs.Count;
-
-			TimeSpan totalTimeout = baseTimeout + TimeSpan.FromMinutes((inputCount / 10) * additionalTimeoutPer10Inputs.TotalMinutes);
-			using var cts = new CancellationTokenSource(totalTimeout);
-
-			var signedPsbt = await client.SignTxAsync(
-				Wallet.KeyManager.MasterFingerprint!.Value,
-				transactionAuthorizationInfo.Psbt,
-				cts.Token);
-
-			var signedTransaction = signedPsbt.ExtractSmartTransaction(transactionAuthorizationInfo.UnsignedResult.Transaction);
-			transactionAuthorizationInfo.SignedResult = new SignedTransactionResult(
-				signedTransaction,
-				signedPsbt,
-				transactionAuthorizationInfo.UnsignedResult);
-
+			transactionAuthorizationInfo.SignedResult = await transactionAuthorizationInfo.UnsignedResult.SignAsync(_signer, CancellationToken.None);
 			return true;
 		}
 		catch (Exception ex)

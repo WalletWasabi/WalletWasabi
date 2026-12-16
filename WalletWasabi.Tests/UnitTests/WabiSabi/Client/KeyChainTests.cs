@@ -1,5 +1,7 @@
 using NBitcoin;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Tests.Helpers;
 using WalletWasabi.WabiSabi.Client;
@@ -11,7 +13,7 @@ namespace WalletWasabi.Tests.UnitTests.WabiSabi.Client;
 public class KeyChainTests
 {
 	[Fact]
-	public void SignTransactionTest()
+	public async Task SignTransactionTestAsync()
 	{
 		var keyManager = KeyManager.CreateNew(out _, "", Network.Main);
 		var destinationProvider = new InternalDestinationProvider(keyManager);
@@ -25,7 +27,7 @@ public class KeyChainTests
 		var psbt = PSBT.FromTransaction(transaction, Network.Main);
 		psbt.Inputs[0].WitnessUtxo = coin.TxOut;
 
-		keyChain.Sign(psbt);
+		await keyChain.SignAsync(psbt, CancellationToken.None);
 		psbt.Finalize();
 
 		var signedTx = psbt.ExtractTransaction();

@@ -90,7 +90,7 @@ public class WalletSendTests
 			allowUnconfirmed: false);
 
 		// Sign the transaction
-		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
+		await txResult.SignAsync(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword), CancellationToken.None);
 
 		// Assert transaction was built correctly
 		Assert.NotNull(txResult.Transaction);
@@ -151,7 +151,7 @@ public class WalletSendTests
 
 			// Sign the PSBT using KeyChain
 			var keyChain = new KeyChain(keyManager, RegTestEnvironment.DefaultPassword);
-			var signedPsbt = keyChain.Sign(result.Psbt);
+			var signedPsbt = await keyChain.SignAsync(result.Psbt, CancellationToken.None);
 			signedPsbt.Finalize();
 			var signedTx = signedPsbt.ExtractTransaction();
 
@@ -217,7 +217,7 @@ public class WalletSendTests
 			allowUnconfirmed: false);
 
 		// Sign the transaction
-		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
+		await txResult.SignAsync(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword), CancellationToken.None);
 
 		// Assert
 		Assert.NotNull(txResult.Transaction);

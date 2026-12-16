@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.Keys;
@@ -1703,7 +1704,7 @@ public class TransactionProcessorTests
 		// Sign tx1 with the correct key using KeyChain
 		var psbt = PSBT.FromTransaction(tx1, Network.RegTest);
 		psbt.Inputs[0].WitnessUtxo = spentCoin.TxOut;
-		keyChain.Sign(psbt);
+		await keyChain.SignAsync(psbt, CancellationToken.None);
 		psbt.Finalize();
 		tx1 = psbt.ExtractTransaction();
 

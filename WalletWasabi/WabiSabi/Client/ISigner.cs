@@ -1,8 +1,11 @@
+using System.Threading;
+using System.Threading.Tasks;
+
 namespace WalletWasabi.WabiSabi.Client;
 
 public interface ISigner
 {
 	OwnershipProof GetOwnershipProof(IDestination destination, CoinJoinInputCommitmentData committedData);
 
-	PSBT Sign(PSBT psbt);
+	Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken);
 }

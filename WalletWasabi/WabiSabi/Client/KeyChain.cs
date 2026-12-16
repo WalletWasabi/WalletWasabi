@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using WalletWasabi.Wallets.SilentPayment;
 
 namespace WalletWasabi.WabiSabi.Client;
@@ -33,7 +35,7 @@ public class KeyChain : ISigner
 		return Extensions.NBitcoinExtensions.GetOwnershipProof(masterKey, secret, destination.ScriptPubKey, commitmentData);
 	}
 
-	public PSBT Sign(PSBT psbt)
+	public Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken)
 	{
 		if (psbt.Inputs.Count == 0)
 		{
@@ -65,6 +67,6 @@ public class KeyChain : ISigner
 			}
 		}
 
-		return psbt;
+		return Task.FromResult(psbt);
 	}
 }

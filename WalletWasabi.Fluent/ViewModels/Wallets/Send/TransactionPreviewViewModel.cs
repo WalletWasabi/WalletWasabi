@@ -468,7 +468,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		if (!_walletModel.IsHardwareWallet && !_walletModel.Auth.HasPassword)
 		{
 			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
-			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
+			transactionAuthorizationInfo.SignedResult = await transactionAuthorizationInfo.UnsignedResult.SignAsync(keyChain, CancellationToken.None);
 			return true;
 		}
 
@@ -479,7 +479,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		if (authDialogResult.Result && !_walletModel.IsHardwareWallet)
 		{
 			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
-			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
+			transactionAuthorizationInfo.SignedResult = await transactionAuthorizationInfo.UnsignedResult.SignAsync(keyChain, CancellationToken.None);
 		}
 
 		return authDialogResult.Result;

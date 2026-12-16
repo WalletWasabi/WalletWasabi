@@ -1,5 +1,6 @@
 using NBitcoin;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NBitcoin.DataEncoders;
 using NBitcoin.Secp256k1;
@@ -847,7 +848,7 @@ public class TransactionFactoryTests
 	}
 
 	[Fact]
-	public void CanPayToSilentPaymentAddresses()
+	public async Task CanPayToSilentPaymentAddressesAsync()
 	{
 		// Create a crediting transaction which received 1 BTC. Then it spends that UTXO to send 0.9 BTC to a
 		// silent payment address (sp1qqdpppm9jc....qulwdyd) to finally send the new UTXO to bc1q03j8...6rrpr.
@@ -885,7 +886,7 @@ public class TransactionFactoryTests
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
 		// Sign the PSBT to get the actual public keys for silent payment verification
-		result.Sign(new KeyChain(keyManager, "password"));
+		await result.SignAsync(new KeyChain(keyManager, "password"), CancellationToken.None);
 
 		// Computes the private key required to unlock the paymentOutput
 		var spendingTx = result.Psbt.ExtractTransaction();
@@ -902,7 +903,7 @@ public class TransactionFactoryTests
 	}
 
 	[Fact]
-	public void CanPayToLabeledSilentPaymentAddresses()
+	public async Task CanPayToLabeledSilentPaymentAddressesAsync()
 	{
 		// Create a crediting transaction which received 1 BTC. Then it spends that UTXO to send 0.9 BTC to a
 		// silent payment address (sp1qqdpppm9jc....qulwdyd) to finally send the new UTXO to bc1q03j8...6rrpr.
@@ -942,7 +943,7 @@ public class TransactionFactoryTests
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
 		// Sign the PSBT to get the actual public keys for silent payment verification
-		result.Sign(new KeyChain(keyManager, "password"));
+		await result.SignAsync(new KeyChain(keyManager, "password"), CancellationToken.None);
 
 		// Computes the private key required to unlock the paymentOutput
 		var spendingTx = result.Psbt.ExtractTransaction();

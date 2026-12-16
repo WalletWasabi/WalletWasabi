@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using NBitcoin;
 using NBitcoin.JsonConverters;
@@ -151,7 +152,7 @@ public class Scheme
 					allowedInputs: allowedInputs);
 
 				// Sign the transaction if wallet has a key chain (not watch-only)
-				return wallet.KeyChain is { } signer ? result.Sign(signer).Transaction : result.Transaction;
+				return wallet.KeyChain is { } signer ? result.SignAsync(signer, CancellationToken.None).GetAwaiter().GetResult().Transaction : result.Transaction;
 			});
 
 		// Parse an address (Bitcoin address, silent payment address or BIP21 URI)
