@@ -101,6 +101,15 @@ public static class ServiceFactory
 			extKey.Derive(KeyManager.GetAccountKeyPath(Network.Main, purpose)).Neuter();
 	}
 
+	public static KeyManager CreateHardwareWalletKeyManager()
+	{
+		Mnemonic mnemonic = new(Wordlist.English, WordCount.Twelve);
+		ExtKey extKey = mnemonic.DeriveExtKey();
+		var segwitExtPubKey = extKey.Derive(KeyManager.GetAccountKeyPath(Network.Main, KeyPurpose.Loud(ScriptPubKeyType.Segwit))).Neuter();
+
+		return KeyManager.CreateNewHardwareWalletWatchOnly(extKey.Neuter().PubKey.GetHDFingerPrint(), segwitExtPubKey, null, null, null, Network.Main);
+	}
+
 	public static KeyManager CreateNewWatchOnly(
 		ExtPubKey segwitExtPubKey,
 		ExtPubKey taprootExtPubKey,

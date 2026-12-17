@@ -140,16 +140,22 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 		return (speedUpResult, areWePayingTheFee);
 	}
 
-	public async Task<CancellingTransaction> CreateCancellingTransactionAsync(RegularTransactionModel transaction, CancellationToken cancellationToken)
+	public CancellingTransaction CreateCancellingTransaction(RegularTransactionModel transaction)
 	{
 		if (!_wallet.TransactionStore.TryGetTransaction(transaction.Id, out var targetTransaction))
 		{
 			throw new InvalidOperationException($"Transaction not found! ID: {transaction.Id}");
 		}
 
-		var cancellingTransaction = await _wallet.CancelTransactionAsync(targetTransaction, cancellationToken);
+		var cancellingTransaction = _wallet.BuildCancelTransaction(targetTransaction);
 
 		return new CancellingTransaction(transaction, cancellingTransaction, _walletModel.AmountProvider.Create(cancellingTransaction.Fee));
+	}
+
+	public async Task<SignedTransactionResult> SignAsync(UnsignedTransactionResult unsignedTransactionResult, CancellationToken cancellationToken)
+	{
+		var signer = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+		return await unsignedTransactionResult.SignAsync(signer, cancellationToken);
 	}
 
 	public async Task SendAsync(SignedTransactionResult signedTransactionResult)

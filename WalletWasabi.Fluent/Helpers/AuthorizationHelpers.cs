@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using WalletWasabi.Blockchain.TransactionBuilding;
 using WalletWasabi.Fluent.Models;
 using WalletWasabi.Fluent.Models.Wallets;
@@ -24,5 +26,26 @@ public static class AuthorizationHelpers
 		{
 			return new PasswordAuthDialogViewModel(uiContext, wallet, "Send");
 		}
+	}
+
+	/// <summary>
+	/// Asks the user to authorize the transaction (on the device for hardware wallets, with the passphrase otherwise) and signs it.
+	/// </summary>
+	/// <returns>The signed transaction, or <c>null</c> if the user did not authorize it.</returns>
+	public static async Task<SignedTransactionResult?> AuthorizeAndSignAsync(UiContext uiContext, IWalletModel wallet, UnsignedTransactionResult unsignedTransaction)
+	{
+		if (wallet is IHardwareWalletModel hardwareWallet)
+		{
+			var transactionAuthorizationInfo = new TransactionAuthorizationInfo(unsignedTransaction);
+			var signedOnDevice = await uiContext.Navigate().To().HardwareWalletAuthDialog(hardwareWallet, transactionAuthorizationInfo).GetResultAsync();
+			return signedOnDevice ? transactionAuthorizationInfo.SignedResult : null;
+		}
+
+		if (wallet.Auth.HasPassword && !await uiContext.Navigate().To().PasswordAuthDialog(wallet, "Send").GetResultAsync())
+		{
+			return null;
+		}
+
+		return await wallet.Transactions.SignAsync(unsignedTransaction, CancellationToken.None);
 	}
 }

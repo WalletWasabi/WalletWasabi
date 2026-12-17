@@ -226,6 +226,10 @@ public class Wallet : BackgroundService
 		{
 			IsLoggedIn = true;
 			Password = "";
+			if (KeyManager.IsHardwareWallet)
+			{
+				KeyChain = new HardwareWalletSigner(Network, KeyManager.MasterFingerprint.Value);
+			}
 		}
 		else if (PasswordHelper.TryPassword(KeyManager, password))
 		{

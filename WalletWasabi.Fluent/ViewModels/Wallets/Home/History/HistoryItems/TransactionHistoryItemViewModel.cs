@@ -20,7 +20,7 @@ public partial class TransactionHistoryItemViewModel : HistoryItemViewModelBase
 		CanBeCancelled = transaction.CanCancelTransaction;
 		ShowDetailsCommand = ReactiveCommand.Create(() => UiContext.Navigate().To().TransactionDetails(wallet, transaction));
 		SpeedUpTransactionCommand = ReactiveCommand.CreateFromTask(async () => await OnSpeedUpTransactionAsync(transaction, CancellationToken.None), Observable.Return(CanBeSpedUp));
-		CancelTransactionCommand = ReactiveCommand.CreateFromTask(async () => await OnCancelTransactionAsync(transaction, CancellationToken.None), Observable.Return(CanBeCancelled));
+		CancelTransactionCommand = ReactiveCommand.Create(() => OnCancelTransaction(transaction), Observable.Return(CanBeCancelled));
 		HasBeenSpedUp = transaction.HasBeenSpedUp;
 	}
 
@@ -42,11 +42,11 @@ public partial class TransactionHistoryItemViewModel : HistoryItemViewModelBase
 		}
 	}
 
-	private async Task OnCancelTransactionAsync(RegularTransactionModel transaction, CancellationToken cancellationToken)
+	private void OnCancelTransaction(RegularTransactionModel transaction)
 	{
 		try
 		{
-			var cancellingTransaction = await _wallet.Transactions.CreateCancellingTransactionAsync(transaction, cancellationToken);
+			var cancellingTransaction = _wallet.Transactions.CreateCancellingTransaction(transaction);
 			UiContext.Navigate().To().CancelTransactionDialog(_wallet, cancellingTransaction);
 		}
 		catch (Exception ex)

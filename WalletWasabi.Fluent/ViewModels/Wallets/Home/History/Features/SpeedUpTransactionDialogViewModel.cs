@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using NBitcoin;
 using WalletWasabi.Blockchain.TransactionBuilding;
 using WalletWasabi.Fluent.Extensions;
+using WalletWasabi.Fluent.Helpers;
 using WalletWasabi.Fluent.Models.Wallets;
 using WalletWasabi.Fluent.ViewModels.Navigation;
 using WalletWasabi.Logging;
@@ -62,13 +63,13 @@ public partial class SpeedUpTransactionDialogViewModel : RoutableViewModel
 
 		try
 		{
-			var isAuthorized = await AuthorizeForPasswordAsync();
-			if (isAuthorized)
+			var signedTransaction = await AuthorizationHelpers.AuthorizeAndSignAsync(UiContext, _wallet, result.BoostingTransaction);
+			if (signedTransaction is not null)
 			{
-				await _wallet.Transactions.SendAsync(result.BoostingTransaction);
+				await _wallet.Transactions.SendAsync(signedTransaction);
 				var (title, caption) = ("Success", "Your transaction has been successfully accelerated.");
 
-				UiContext.Navigate().To().SendSuccess(result.BoostingTransaction.Transaction, title, caption, NavigationTarget.CompactDialogScreen);
+				UiContext.Navigate().To().SendSuccess(signedTransaction.Transaction, title, caption, NavigationTarget.CompactDialogScreen);
 			}
 		}
 		catch (Exception ex)
@@ -79,15 +80,5 @@ public partial class SpeedUpTransactionDialogViewModel : RoutableViewModel
 		}
 
 		IsBusy = false;
-	}
-
-	private async Task<bool> AuthorizeForPasswordAsync()
-	{
-		if (_wallet.Auth.HasPassword)
-		{
-			return await Navigate().To().PasswordAuthDialog(_wallet, "Send").GetResultAsync();
-		}
-
-		return true;
 	}
 }
