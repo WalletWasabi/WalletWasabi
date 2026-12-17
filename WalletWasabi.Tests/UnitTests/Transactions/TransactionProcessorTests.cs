@@ -1678,7 +1678,7 @@ public class TransactionProcessorTests
 	{
 		using var txStore = await CreateTransactionStoreAsync();
 		var transactionProcessor = CreateTransactionProcessor(txStore);
-		var keyChain = new WalletWasabi.WabiSabi.Client.KeyChain(transactionProcessor.KeyManager, "password");
+		var keyChain = new WalletWasabi.WabiSabi.Client.WasabiSoftwareSigner(transactionProcessor.KeyManager, "password");
 
 		// 1. Fund the wallet with a confirmed coin
 		var hdPubKey = transactionProcessor.NewKey("Funding");
@@ -1701,7 +1701,7 @@ public class TransactionProcessorTests
 		tx1.Outputs.Add(Money.Coins(0.5m), recipientScript);
 		tx1.Outputs.Add(Money.Coins(0.4999m), changeScript);
 
-		// Sign tx1 with the correct key using KeyChain
+		// Sign tx1 with the correct key using WasabiSoftwareSigner
 		var psbt = PSBT.FromTransaction(tx1, Network.RegTest);
 		psbt.Inputs[0].WitnessUtxo = spentCoin.TxOut;
 		await keyChain.SignAsync(psbt, CancellationToken.None);

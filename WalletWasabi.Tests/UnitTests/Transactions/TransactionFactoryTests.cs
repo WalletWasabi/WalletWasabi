@@ -886,7 +886,7 @@ public class TransactionFactoryTests
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
 		// Sign the PSBT to get the actual public keys for silent payment verification
-		await result.SignAsync(new KeyChain(keyManager, "password"), CancellationToken.None);
+		await result.SignAsync(new WasabiSoftwareSigner(keyManager, "password"), CancellationToken.None);
 
 		// Computes the private key required to unlock the paymentOutput
 		var spendingTx = result.Psbt.ExtractTransaction();
@@ -943,7 +943,7 @@ public class TransactionFactoryTests
 		Assert.Equal(paymentAmount, paymentOutput.Amount); // The amount is correct
 
 		// Sign the PSBT to get the actual public keys for silent payment verification
-		await result.SignAsync(new KeyChain(keyManager, "password"), CancellationToken.None);
+		await result.SignAsync(new WasabiSoftwareSigner(keyManager, "password"), CancellationToken.None);
 
 		// Computes the private key required to unlock the paymentOutput
 		var spendingTx = result.Psbt.ExtractTransaction();

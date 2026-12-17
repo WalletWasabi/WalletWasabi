@@ -231,7 +231,7 @@ public class Wallet : BackgroundService
 		{
 			IsLoggedIn = true;
 			Password = password;
-			KeyChain = new KeyChain(KeyManager, Password);
+			KeyChain = new WasabiSoftwareSigner(KeyManager, Password);
 		}
 
 		return IsLoggedIn;

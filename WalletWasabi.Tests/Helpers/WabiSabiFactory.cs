@@ -314,7 +314,7 @@ public static class WabiSabiFactory
 	public static (ISigner, SmartCoin[]) CreateCoinKeyPairs(int number, KeyManager? keyManager = null)
 	{
 		var km = keyManager ?? ServiceFactory.CreateKeyManager("");
-		var keyChain = new KeyChain(km, "");
+		var keyChain = new WasabiSoftwareSigner(km, "");
 
 		var result = new SmartCoin[number];
 		for (int i = 0; i < result.Length; i++)
@@ -332,7 +332,7 @@ public static class WabiSabiFactory
 	{
 		return CreateTestCoinJoinClient(
 			apiClientFactory,
-			new KeyChain(keyManager, ""),
+			new WasabiSoftwareSigner(keyManager, ""),
 			new OutputProvider(new InternalDestinationProvider(keyManager), RandomnessProviders.Insecure),
 			roundStateProvider,
 			keyManager.NonPrivateCoinIsolation);

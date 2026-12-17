@@ -10,14 +10,14 @@ using Xunit;
 
 namespace WalletWasabi.Tests.UnitTests.WabiSabi.Client;
 
-public class KeyChainTests
+public class WasabiSoftwareSignerTests
 {
 	[Fact]
 	public async Task SignTransactionTestAsync()
 	{
 		var keyManager = KeyManager.CreateNew(out _, "", Network.Main);
 		var destinationProvider = new InternalDestinationProvider(keyManager);
-		var keyChain = new KeyChain(keyManager,"");
+		var keyChain = new WasabiSoftwareSigner(keyManager,"");
 
 		var coinDestination = destinationProvider.GetNextDestinations(1, false).First();
 		var coin = new Coin(BitcoinFactory.CreateOutPoint(), new TxOut(Money.Coins(1.0m), coinDestination));
