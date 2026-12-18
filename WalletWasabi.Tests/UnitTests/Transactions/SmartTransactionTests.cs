@@ -25,6 +25,20 @@ public class SmartTransactionTests
 	}
 
 	[Fact]
+	public void PsbtWorkflowHardwareWalletsCannotRbfNorCpfp()
+	{
+		// Airgapped hardware wallets (e.g. Coldcard imports) cannot sign the replacement over HWI.
+		var hardwareWallet = ServiceFactory.CreateHardwareWalletKeyManager();
+		hardwareWallet.PreferPsbtWorkflow = true;
+		var tx = CreateUnconfirmedPayment(hardwareWallet);
+
+		Assert.False(tx.IsRbfable(hardwareWallet));
+		Assert.False(tx.IsCpfpable(hardwareWallet));
+		Assert.False(tx.IsCancellable(hardwareWallet));
+		Assert.False(tx.IsSpeedupable(hardwareWallet));
+	}
+
+	[Fact]
 	public void WatchOnlyWalletsCannotRbfNorCpfp()
 	{
 		var watchOnlyWallet = ServiceFactory.CreateWatchOnlyKeyManager();
