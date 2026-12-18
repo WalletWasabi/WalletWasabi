@@ -6,7 +6,6 @@ using System.Reactive.Linq;
 using System.Windows.Input;
 using DynamicData;
 using DynamicData.Binding;
-using LinqKit;
 using ReactiveUI;
 using WalletWasabi.Fluent.Extensions;
 using WalletWasabi.Fluent.Models.Wallets;
@@ -68,7 +67,7 @@ public partial class CoinjoinCoinSelectionViewModel : DialogViewModelBase<Unit>
 		_wallet.Coinjoin?.WhenAnyValue(x => x.IsCoinjoining)
 			.Subscribe(isCoinjoining =>
 			{
-				CoinList.CoinItems.ForEach(y =>
+				CoinList.CoinItems.ToList().ForEach(y =>
 				{
 					var wasSelected = y.IsSelected;
 					y.CanBeSelected = !isCoinjoining;
