@@ -24,7 +24,7 @@ public class CoinJoinClient
 
 	public CoinJoinClient(
 		Func<string, IWabiSabiApiRequestHandler> arenaRequestHandlerFactory,
-		IKeyChain keyChain,
+		ISigner keyChain,
 		OutputProvider outputProvider,
 		RoundStateProvider roundStatusProvider,
 		CoinSelector coinSelector,
@@ -53,7 +53,7 @@ public class CoinJoinClient
 
 	private readonly SecureRandom _secureRandom;
 	private Func<string, IWabiSabiApiRequestHandler> ArenaRequestHandlerFactory { get; }
-	private readonly IKeyChain _keyChain;
+	private readonly ISigner _keyChain;
 	private readonly OutputProvider _outputProvider;
 	private readonly RoundStateProvider _roundStatusProvider;
 	private readonly LiquidityClueProvider _liquidityClueProvider;

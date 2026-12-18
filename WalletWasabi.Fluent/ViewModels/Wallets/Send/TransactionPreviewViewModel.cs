@@ -467,8 +467,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		// For software wallets without password, sign directly without dialog
 		if (!_walletModel.IsHardwareWallet && !_walletModel.Auth.HasPassword)
 		{
-			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
-			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
+			transactionAuthorizationInfo.SignedResult = await _walletModel.Transactions.SignAsync(transactionAuthorizationInfo.UnsignedResult, CancellationToken.None);
 			return true;
 		}
 
@@ -478,8 +477,7 @@ public partial class TransactionPreviewViewModel : RoutableViewModel
 		// For software wallets with password, sign after successful password verification
 		if (authDialogResult.Result && !_walletModel.IsHardwareWallet)
 		{
-			var keyChain = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
-			transactionAuthorizationInfo.SignedResult = transactionAuthorizationInfo.UnsignedResult.Sign(keyChain);
+			transactionAuthorizationInfo.SignedResult = await _walletModel.Transactions.SignAsync(transactionAuthorizationInfo.UnsignedResult, CancellationToken.None);
 		}
 
 		return authDialogResult.Result;

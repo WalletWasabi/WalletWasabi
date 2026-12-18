@@ -283,7 +283,7 @@ public class CoinJoinClientTests
 			[Guid.NewGuid(), roundState, arenaClient, coin, emptyCredentials, emptyCredentials]);
 	}
 
-	private static CoinJoinClient CreateCoinJoinClient(IKeyChain keyChain, IWabiSabiApiRequestHandler requestHandler, RoundStateProvider roundStateProvider) =>
+	private static CoinJoinClient CreateCoinJoinClient(ISigner keyChain, IWabiSabiApiRequestHandler requestHandler, RoundStateProvider roundStateProvider) =>
 		new(
 			_ => requestHandler,
 			keyChain,

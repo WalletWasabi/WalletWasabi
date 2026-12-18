@@ -90,7 +90,7 @@ public class WalletSendTests
 			allowUnconfirmed: false);
 
 		// Sign the transaction
-		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
+		await txResult.SignAsync(new WasabiSoftwareSigner(keyManager, RegTestEnvironment.DefaultPassword), CancellationToken.None);
 
 		// Assert transaction was built correctly
 		Assert.NotNull(txResult.Transaction);
@@ -149,9 +149,9 @@ public class WalletSendTests
 			var selector = new LockTimeSelector(new FixedRandom(randomValue));
 			var result = factory.BuildTransaction(parameters, () => selector.GetLockTimeBasedOnDistribution(wallet.FilterHeaderChain.TipHeight));
 
-			// Sign the PSBT using KeyChain
-			var keyChain = new KeyChain(keyManager, RegTestEnvironment.DefaultPassword);
-			var signedPsbt = keyChain.Sign(result.Psbt);
+			// Sign the PSBT using WasabiSoftwareSigner
+			var keyChain = new WasabiSoftwareSigner(keyManager, RegTestEnvironment.DefaultPassword);
+			var signedPsbt = await keyChain.SignAsync(result.Psbt, CancellationToken.None);
 			signedPsbt.Finalize();
 			var signedTx = signedPsbt.ExtractTransaction();
 
@@ -217,7 +217,7 @@ public class WalletSendTests
 			allowUnconfirmed: false);
 
 		// Sign the transaction
-		txResult.Sign(new KeyChain(keyManager, RegTestEnvironment.DefaultPassword));
+		await txResult.SignAsync(new WasabiSoftwareSigner(keyManager, RegTestEnvironment.DefaultPassword), CancellationToken.None);
 
 		// Assert
 		Assert.NotNull(txResult.Transaction);

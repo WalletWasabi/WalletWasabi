@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.WabiSabi.Client;
@@ -17,13 +19,14 @@ public class UnsignedTransactionResult(
 	public decimal FeePercentOfSent { get; } = feePercentOfSent;
 
 	/// <summary>
-	/// Signs the PSBT using the provided key chain and returns a signed transaction result.
+	/// Signs the PSBT using the provided signer and returns a signed transaction result.
 	/// </summary>
-	/// <param name="keyChain">The key chain to use for signing.</param>
+	/// <param name="signer">The signer to use for signing.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>A <see cref="SignedTransactionResult"/> with the signed transaction ready for broadcast.</returns>
-	public SignedTransactionResult Sign(IKeyChain keyChain)
+	public async Task<SignedTransactionResult> SignAsync(ISigner signer, CancellationToken cancellationToken)
 	{
-		var signedPsbt = keyChain.Sign(Psbt);
+		var signedPsbt = await signer.SignAsync(Psbt, cancellationToken).ConfigureAwait(false);
 		signedPsbt.Finalize();
 		var signedTransaction = signedPsbt.ExtractSmartTransaction(Transaction);
 		return new SignedTransactionResult(signedTransaction, signedPsbt, this);

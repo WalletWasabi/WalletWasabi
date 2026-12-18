@@ -14,7 +14,7 @@ using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 
 namespace WalletWasabi.Tests.UnitTests;
 
-public class TestWallet : IKeyChain, IDestinationProvider
+public class TestWallet : ISigner, IDestinationProvider
 {
 	public TestWallet(string name, IRPCClient rpc)
 	{
@@ -96,7 +96,7 @@ public class TestWallet : IKeyChain, IDestinationProvider
 				ScriptPubKeyType.Segwit);
 	}
 
-	public PSBT Sign(PSBT psbt)
+	public Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken)
 	{
 		foreach (var input in psbt.Inputs)
 		{
@@ -114,7 +114,7 @@ public class TestWallet : IKeyChain, IDestinationProvider
 			psbt.SignWithKeys(extKey.PrivateKey.GetBitcoinSecret(Rpc.Network));
 		}
 
-		return psbt;
+		return Task.FromResult(psbt);
 	}
 
 	public void TrySetScriptStates(KeyState state, IEnumerable<Script> scripts)

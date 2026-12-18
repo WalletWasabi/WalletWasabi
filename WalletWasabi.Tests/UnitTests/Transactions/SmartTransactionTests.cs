@@ -13,6 +13,62 @@ namespace WalletWasabi.Tests.UnitTests.Transactions;
 public class SmartTransactionTests
 {
 	[Fact]
+	public void HardwareWalletsCanRbfAndCpfp()
+	{
+		var hardwareWallet = ServiceFactory.CreateHardwareWalletKeyManager();
+		var tx = CreateUnconfirmedPayment(hardwareWallet);
+
+		Assert.True(tx.IsRbfable(hardwareWallet));
+		Assert.True(tx.IsCpfpable(hardwareWallet));
+		Assert.True(tx.IsCancellable(hardwareWallet));
+		Assert.True(tx.IsSpeedupable(hardwareWallet));
+	}
+
+	[Fact]
+	public void PsbtWorkflowHardwareWalletsCannotRbfNorCpfp()
+	{
+		// Airgapped hardware wallets (e.g. Coldcard imports) cannot sign the replacement over HWI.
+		var hardwareWallet = ServiceFactory.CreateHardwareWalletKeyManager();
+		hardwareWallet.PreferPsbtWorkflow = true;
+		var tx = CreateUnconfirmedPayment(hardwareWallet);
+
+		Assert.False(tx.IsRbfable(hardwareWallet));
+		Assert.False(tx.IsCpfpable(hardwareWallet));
+		Assert.False(tx.IsCancellable(hardwareWallet));
+		Assert.False(tx.IsSpeedupable(hardwareWallet));
+	}
+
+	[Fact]
+	public void WatchOnlyWalletsCannotRbfNorCpfp()
+	{
+		var watchOnlyWallet = ServiceFactory.CreateWatchOnlyKeyManager();
+		var tx = CreateUnconfirmedPayment(watchOnlyWallet);
+
+		Assert.False(tx.IsRbfable(watchOnlyWallet));
+		Assert.False(tx.IsCpfpable(watchOnlyWallet));
+		Assert.False(tx.IsCancellable(watchOnlyWallet));
+		Assert.False(tx.IsSpeedupable(watchOnlyWallet));
+	}
+
+	[Fact]
+	public void SoftwareWalletsCanRbfAndCpfp()
+	{
+		var softwareWallet = ServiceFactory.CreateKeyManager("");
+		var tx = CreateUnconfirmedPayment(softwareWallet);
+
+		Assert.True(tx.IsRbfable(softwareWallet));
+		Assert.True(tx.IsCpfpable(softwareWallet));
+	}
+
+	/// <summary>Unconfirmed transaction that spends one of our coins to pay someone else and sends the change back to us.</summary>
+	private static SmartTransaction CreateUnconfirmedPayment(KeyManager keyManager) =>
+		BitcoinFactory.CreateSmartTransaction(
+			othersInputCount: 0,
+			othersOutputs: [Money.Coins(0.5m)],
+			ownInputs: [(Money.Coins(1m), 1, BitcoinFactory.CreateHdPubKey(keyManager))],
+			ownOutputs: [(Money.Coins(0.4m), 1, BitcoinFactory.CreateHdPubKey(keyManager, isInternal: true))]);
+
+	[Fact]
 	public void SmartTransactionEquality()
 	{
 		var hex = "0100000000010176f521a178a4b394b647169a89b29bb0d95b6bce192fd686d533eb4ea98464a20000000000ffffffff02ed212d020000000016001442da650f25abde0fef57badd745df7346e3e7d46fbda6400000000001976a914bd2e4029ce7d6eca7d2c3779e8eac36c952afee488ac02483045022100ea43ccf95e1ac4e8b305c53761da7139dbf6ff164e137a6ce9c09e15f316c22902203957818bc505bbafc181052943d7ab1f3ae82c094bf749813e8f59108c6c268a012102e59e61f20c7789aa73faf5a92dc8c0424e538c635c55d64326d95059f0f8284200000000";

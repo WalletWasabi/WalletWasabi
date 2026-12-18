@@ -1,9 +1,6 @@
 using System.Threading.Tasks;
 using System.Threading;
-using WalletWasabi.Blockchain.TransactionBuilding;
-using WalletWasabi.Hwi;
 using WalletWasabi.Wallets;
-using WalletWasabi.Extensions;
 using WalletWasabi.Logging;
 
 namespace WalletWasabi.Fluent.Models.Wallets;
@@ -22,28 +19,7 @@ internal class HardwareWalletModel : WalletModel, IHardwareWalletModel
 	{
 		try
 		{
-			var client = new HwiClient(Wallet.Network);
-
-			TimeSpan baseTimeout = TimeSpan.FromMinutes(3);
-
-			// Define the additional timeout increment as a TimeSpan for every 10 inputs.
-			TimeSpan additionalTimeoutPer10Inputs = TimeSpan.FromMinutes(1);
-			int inputCount = transactionAuthorizationInfo.UnsignedResult.Transaction.WalletInputs.Count;
-
-			TimeSpan totalTimeout = baseTimeout + TimeSpan.FromMinutes((inputCount / 10) * additionalTimeoutPer10Inputs.TotalMinutes);
-			using var cts = new CancellationTokenSource(totalTimeout);
-
-			var signedPsbt = await client.SignTxAsync(
-				Wallet.KeyManager.MasterFingerprint!.Value,
-				transactionAuthorizationInfo.Psbt,
-				cts.Token);
-
-			var signedTransaction = signedPsbt.ExtractSmartTransaction(transactionAuthorizationInfo.UnsignedResult.Transaction);
-			transactionAuthorizationInfo.SignedResult = new SignedTransactionResult(
-				signedTransaction,
-				signedPsbt,
-				transactionAuthorizationInfo.UnsignedResult);
-
+			transactionAuthorizationInfo.SignedResult = await Transactions.SignAsync(transactionAuthorizationInfo.UnsignedResult, CancellationToken.None);
 			return true;
 		}
 		catch (Exception ex)

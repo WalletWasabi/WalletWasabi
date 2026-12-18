@@ -4,5 +4,5 @@ namespace WalletWasabi.Fluent.Models.Wallets;
 
 public record CancellingTransaction(
 	RegularTransactionModel TargetTransaction,
-	SignedTransactionResult CancelTransaction,
+	UnsignedTransactionResult CancelTransaction,
 	Amount Fee);
