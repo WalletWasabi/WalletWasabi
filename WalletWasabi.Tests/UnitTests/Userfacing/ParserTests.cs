@@ -82,4 +82,18 @@ public class EndpointParserTests
     {
         Assert.Throws<FormatException>(() => EndPointParser.Parse(endpointString));
     }
+
+    [Theory]
+    [InlineData("[2001:db8::1]:8080", 1, "[2001:db8::1]:8080")]
+    [InlineData("[::1]:0", 8333, "[::1]:8333")]
+    [InlineData("192.168.1.1:8080", 1, "192.168.1.1:8080")]
+    [InlineData("example.com:443", 1, "example.com:443")]
+    public void EndPointToStringRoundTrips(string endpointString, int defaultPort, string expected)
+    {
+        var endPoint = EndPointParser.Parse(endpointString);
+        var formatted = endPoint.ToString(defaultPort);
+
+        Assert.Equal(expected, formatted);
+        Assert.Equal(formatted, EndPointParser.Parse(formatted).ToString(defaultPort));
+    }
 }
