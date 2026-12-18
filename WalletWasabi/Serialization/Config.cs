@@ -10,8 +10,6 @@ namespace WalletWasabi.Serialization;
 
 public static partial class Encode
 {
-	public static JsonNode EndPoint(EndPoint ep, int defaultPort) => String(ep.ToString(defaultPort));
-
 	public static JsonNode ExtPubKey(ExtPubKey k) => String(k.GetWif(NBitcoin.Network.Main).ToWif());
 
 	public static JsonNode AnnouncerConfig(AnnouncerConfig cfg) =>
