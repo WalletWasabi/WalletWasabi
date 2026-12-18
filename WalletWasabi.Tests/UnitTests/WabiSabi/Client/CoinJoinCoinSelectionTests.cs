@@ -144,6 +144,31 @@ public class CoinJoinCoinSelectionTests
 		Assert.NotEmpty(coins);
 	}
 
+	[Theory]
+	[InlineData(20_000, false)]
+	[InlineData(24_321, false)]
+	[InlineData(24_322, true)]
+	public void SelectRemainingCoinWhenItMeetsTheMinimumAfterOptimization(int amountSats, bool shouldSelect)
+	{
+		var km = KeyManager.CreateNew(out _, "", Network.Main);
+		var nonPrivateCoin = BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Satoshis(amountSats), anonymitySet: 1);
+		var coins = new[]
+		{
+			nonPrivateCoin,
+			BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Satoshis(262_144), anonymitySet: 10),
+			BitcoinFactory.CreateSmartCoin(BitcoinFactory.CreateHdPubKey(km), Money.Satoshis(9_565_938), anonymitySet: 10)
+		};
+		var generator = CreateSelectorGenerator(inputTarget: 3);
+		var selector = new CoinJoinCoinSelector(consolidationMode: false, anonScoreTarget: 10, semiPrivateThreshold: 0, generator);
+		var parameters = WabiSabiFactory.CreateUtxoSelectionParameters();
+
+		// All three coins qualify together, but limiting anonymity loss removes both private coins.
+		var selected = selector.SelectCoinsForRound(coins, parameters, liquidityClue: Money.Satoshis(100_000));
+
+		SmartCoin[] expected = shouldSelect ? [nonPrivateCoin] : [];
+		Assert.Equal(expected, selected);
+	}
+
 	/// <summary>
 	/// This test is to make sure that we select the non-private coin in the set.
 	/// </summary>
