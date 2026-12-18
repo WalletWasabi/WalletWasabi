@@ -381,7 +381,17 @@ public class Scheme
 			var sourcePath = Path.Combine(appSchemeDir, fileName);
 			if (File.Exists(sourcePath))
 			{
-				File.Copy(sourcePath, Path.Combine(scriptsDir, fileName), overwrite: true);
+				// Do not use File.Copy: on Unix it preserves the source's permission bits, and when
+				// the app is installed from a read-only location (e.g. the Nix store, mode 0444) the
+				// copy ends up read-only and can't be overwritten on the next start.
+				// Deleting first also repairs read-only copies left behind by earlier versions
+				// (unlinking only requires write access to the directory, not to the file).
+				var destinationPath = Path.Combine(scriptsDir, fileName);
+				if (File.Exists(destinationPath))
+				{
+					File.Delete(destinationPath);
+				}
+				File.WriteAllBytes(destinationPath, File.ReadAllBytes(sourcePath));
 			}
 		}
 
