@@ -37,6 +37,24 @@ public class WasabiSoftwareSigner : ISigner
 
 	public Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken)
 	{
+		try
+		{
+			return Task.FromResult(Sign(psbt, cancellationToken));
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			return Task.FromCanceled<PSBT>(cancellationToken);
+		}
+		catch (Exception ex)
+		{
+			return Task.FromException<PSBT>(ex);
+		}
+	}
+
+	private PSBT Sign(PSBT psbt, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
 		if (psbt.Inputs.Count == 0)
 		{
 			throw new InvalidOperationException("No inputs to sign.");
@@ -60,6 +78,8 @@ public class WasabiSoftwareSigner : ISigner
 		// Sign inputs
 		foreach (var input in psbt.Inputs)
 		{
+			cancellationToken.ThrowIfCancellationRequested();
+
 			if (input.GetTxOut() is { } utxo && _keyManager.TryGetKeyForScriptPubKey(utxo.ScriptPubKey, out var hdPubKey))
 			{
 				var key = masterKey.Derive(hdPubKey.FullKeyPath).PrivateKey;
@@ -67,6 +87,6 @@ public class WasabiSoftwareSigner : ISigner
 			}
 		}
 
-		return Task.FromResult(psbt);
+		return psbt;
 	}
 }

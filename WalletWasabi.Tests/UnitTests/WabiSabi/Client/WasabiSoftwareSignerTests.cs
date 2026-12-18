@@ -33,4 +33,35 @@ public class WasabiSoftwareSignerTests
 		var signedTx = psbt.ExtractTransaction();
 		Assert.True(signedTx.HasWitness);
 	}
+
+	[Fact]
+	public async Task SigningErrorFailsTheReturnedTaskAsync()
+	{
+		var keyManager = KeyManager.CreateNew(out _, "right password", Network.Main);
+		var signer = new WasabiSoftwareSigner(keyManager, "wrong password");
+		var transaction = Transaction.Create(Network.Main);
+		transaction.Inputs.Add(BitcoinFactory.CreateOutPoint());
+		var psbt = PSBT.FromTransaction(transaction, Network.Main);
+
+		// The error must be reported through the task, not thrown when the method is called.
+		var signing = signer.SignAsync(psbt, CancellationToken.None);
+
+		Assert.True(signing.IsFaulted);
+		await Assert.ThrowsAnyAsync<Exception>(() => signing);
+	}
+
+	[Fact]
+	public async Task CancelledTokenCancelsTheReturnedTaskAsync()
+	{
+		var keyManager = KeyManager.CreateNew(out _, "", Network.Main);
+		var signer = new WasabiSoftwareSigner(keyManager, "");
+		var transaction = Transaction.Create(Network.Main);
+		transaction.Inputs.Add(BitcoinFactory.CreateOutPoint());
+		var psbt = PSBT.FromTransaction(transaction, Network.Main);
+
+		var signing = signer.SignAsync(psbt, new CancellationToken(canceled: true));
+
+		Assert.True(signing.IsCanceled);
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signing);
+	}
 }
