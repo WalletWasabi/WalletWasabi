@@ -8,4 +8,5 @@ public class UICommandDesign : IUICommand
 	public object Icon { get; set; } = null!;
 	public ICommand Command { get; set; } = null!;
 	public bool IsDefault { get; set; }
+	public bool IsVisible { get; set; } = true;
 }

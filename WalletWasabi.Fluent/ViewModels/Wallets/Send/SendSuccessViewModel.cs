@@ -8,9 +8,10 @@ namespace WalletWasabi.Fluent.ViewModels.Wallets.Send;
 
 public partial class SendSuccessViewModel : RoutableViewModel
 {
-	private readonly SmartTransaction _finalTransaction;
+	private readonly SmartTransaction? _finalTransaction;
 
-	public SendSuccessViewModel(UiContext uiContext, SmartTransaction finalTransaction, string? title = null, string? caption = null) : base(uiContext)
+	/// <param name="finalTransaction">The transaction to select in the history once done, or null if there is none yet (e.g. a payment queued for a coinjoin).</param>
+	public SendSuccessViewModel(UiContext uiContext, SmartTransaction? finalTransaction, string? title = null, string? caption = null) : base(uiContext)
 	{
 		_finalTransaction = finalTransaction;
 		Title = title ?? "Payment successful";
@@ -31,6 +32,11 @@ public partial class SendSuccessViewModel : RoutableViewModel
 		await Task.Delay(UiConstants.CloseSuccessDialogMillisecondsDelay);
 
 		Navigate().Clear();
+
+		if (_finalTransaction is null)
+		{
+			return;
+		}
 
 		var mainViewModel = UiContext.MainViewModel
 			?? throw new InvalidOperationException("MainViewModel is not initialized.");

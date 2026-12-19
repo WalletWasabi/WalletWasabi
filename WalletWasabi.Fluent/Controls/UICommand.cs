@@ -17,6 +17,9 @@ public class UICommand : AvaloniaObject, IUICommand
 	public static readonly StyledProperty<bool> IsDefaultProperty =
 		AvaloniaProperty.Register<UICommand, bool>(nameof(IsDefault));
 
+	public static readonly StyledProperty<bool> IsVisibleProperty =
+		AvaloniaProperty.Register<UICommand, bool>(nameof(IsVisible), defaultValue: true);
+
 	public string Name
 	{
 		get => GetValue(NameProperty);
@@ -39,5 +42,11 @@ public class UICommand : AvaloniaObject, IUICommand
 	{
 		get => GetValue(IsDefaultProperty);
 		set => SetValue(IsDefaultProperty, value);
+	}
+
+	public bool IsVisible
+	{
+		get => GetValue(IsVisibleProperty);
+		set => SetValue(IsVisibleProperty, value);
 	}
 }
