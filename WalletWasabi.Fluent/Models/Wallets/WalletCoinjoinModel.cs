@@ -2,6 +2,7 @@ using System.Linq;
 using System.Reactive.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using NBitcoin;
 using ReactiveUI;
 using WalletWasabi.Fluent.Extensions;
 using WalletWasabi.Fluent.Infrastructure;
@@ -96,5 +97,11 @@ public partial class WalletCoinjoinModel : ReactiveObject
 	public async Task StopAsync()
 	{
 		_coinJoinManager.RequestCoinJoinStop(_wallet);
+	}
+
+	/// <summary>Queues a payment to be made in one of the wallet's next coinjoins.</summary>
+	public void AddPayment(IDestination destination, Money amount)
+	{
+		_wallet.AddCoinJoinPayment(destination, amount);
 	}
 }

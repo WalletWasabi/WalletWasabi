@@ -61,6 +61,14 @@
                                 Classes="Icon" />
                     </UICommand.Icon>
                   </UICommand>
+                  <UICommand Name="In Coinjoin"
+                             Command="{Binding SendInCoinJoinCommand}"
+                             IsVisible="{Binding IsSendInCoinJoinVisible}">
+                    <UICommand.Icon>
+                      <PathIcon Data="{StaticResource wallet_action_coinjoin}"
+                                Classes="Icon" />
+                    </UICommand.Icon>
+                  </UICommand>
                 </UICommandCollection>
               </SubActionButton.SubCommands>
             </SubActionButton>

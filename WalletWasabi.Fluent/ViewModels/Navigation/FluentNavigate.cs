@@ -253,7 +253,7 @@ public partial class FluentNavigate
 		UiContext.Navigate(navigationTarget).To(new DetectedHardwareWalletViewModel(UiContext, options), navigationMode);
 	}
 
-	public void SendSuccess(SmartTransaction finalTransaction, string? title = null, string? caption = null, NavigationTarget navigationTarget = NavigationTarget.DialogScreen, NavigationMode navigationMode = NavigationMode.Normal)
+	public void SendSuccess(SmartTransaction? finalTransaction, string? title = null, string? caption = null, NavigationTarget navigationTarget = NavigationTarget.DialogScreen, NavigationMode navigationMode = NavigationMode.Normal)
 	{
 		UiContext.Navigate(navigationTarget).To(new SendSuccessViewModel(UiContext, finalTransaction, title, caption), navigationMode);
 	}
@@ -349,9 +349,9 @@ public partial class FluentNavigate
 		return new FluentDialog<IEnumerable<SmartCoin>>(target.NavigateDialogAsync(dialog, navigationMode));
 	}
 
-	public void AddCoinJoinPayment(IWalletModel walletModel, Wallet wallet, NavigationTarget navigationTarget = NavigationTarget.DialogScreen, NavigationMode navigationMode = NavigationMode.Normal)
+	public void SendInCoinJoin(IWalletModel walletModel, bool returnToCaller = false, NavigationTarget navigationTarget = NavigationTarget.DialogScreen, NavigationMode navigationMode = NavigationMode.Normal)
 	{
-		var viewModel = new AddCoinJoinPaymentViewModel(UiContext, walletModel, wallet, ShowQrCodeCameraDialogAsync);
+		var viewModel = new SendInCoinJoinViewModel(UiContext, walletModel, ShowQrCodeCameraDialogAsync, returnToCaller);
 		UiContext.Navigate(navigationTarget).To(viewModel, navigationMode);
 	}
 

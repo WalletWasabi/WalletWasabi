@@ -61,7 +61,7 @@ public partial class CoinJoinPaymentsViewModel : DialogViewModelBase<Unit>
 
 	private void OnAddPayment()
 	{
-		Navigate(NavigationTarget.DialogScreen).To().AddCoinJoinPayment(_walletModel, _wallet);
+		Navigate(NavigationTarget.DialogScreen).To().SendInCoinJoin(_walletModel, returnToCaller: true);
 	}
 
 	private void OnCancelPayment(CoinJoinPaymentViewModel payment)

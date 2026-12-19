@@ -8,4 +8,5 @@ public interface IUICommand
 	public object Icon { get; }
 	public ICommand Command { get; }
 	public bool IsDefault { get; }
+	public bool IsVisible { get; }
 }

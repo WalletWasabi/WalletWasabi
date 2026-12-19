@@ -92,9 +92,6 @@ public partial class CoinJoinDialogViewModel : DialogViewModelBase<Unit>
 
 		CoordinatorHelpCommand = ReactiveCommand.CreateFromTask(() => UiContext.OpenBrowserAsync(WalletViewModel.FindCoordinatorLink));
 
-		AddPaymentCommand = ReactiveCommand.Create(
-			() => Navigate(NavigationTarget.DialogScreen).To().AddCoinJoinPayment(_walletModel, _wallet));
-
 		CancelPaymentCommand = ReactiveCommand.Create<CoinJoinPaymentViewModel>(OnCancelPayment);
 
 		SelectCoinsCommand = ReactiveCommand.CreateFromTask(
@@ -113,8 +110,6 @@ public partial class CoinJoinDialogViewModel : DialogViewModelBase<Unit>
 	public bool IsCoinjoinAvailable => _coinJoinState is not null;
 
 	public string FindCoordinatorLink => WalletViewModel.FindCoordinatorLink;
-
-	public ICommand AddPaymentCommand { get; }
 
 	public ICommand CancelPaymentCommand { get; }
 

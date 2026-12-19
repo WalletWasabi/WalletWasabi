@@ -92,6 +92,17 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 		SendManualControlCommand = ReactiveCommand.Create(() => Navigate().To().ManualControlDialog(walletModel, wallet));
 		_defaultSendCommand = SendCommand;
 
+		// Paying in a coinjoin needs a wallet that can coinjoin: not watch-only nor hardware, see CoinJoinStateViewModel.
+		IsSendInCoinJoinVisible = WalletModel.IsCoinJoinEnabled && !WalletModel.IsWatchOnlyWallet && !WalletModel.IsHardwareWallet;
+		SendInCoinJoinCommand = ReactiveCommand.Create(
+			() => Navigate().To().SendInCoinJoin(walletModel),
+			Observable.Return(IsSendInCoinJoinVisible));
+
+		var sendInCoinJoinSearchItem = CreateSendInCoinJoinItem();
+		this.WhenAnyValue(x => x.IsSendButtonVisible, x => x.IsSelected, (x, y) => x && y && IsSendInCoinJoinVisible)
+			.Do(shouldAdd => UiContext.EditableSearchSource.Toggle(sendInCoinJoinSearchItem, shouldAdd))
+			.Subscribe();
+
 		this.WhenAnyValue(x => x.Settings.DefaultSendWorkflow)
 			.Subscribe(value => DefaultSendCommand = value == SendWorkflow.Automatic ? SendCommand : SendManualControlCommand);
 
@@ -209,6 +220,10 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 
 	public ICommand SendManualControlCommand { get; }
 
+	public ICommand SendInCoinJoinCommand { get; }
+
+	public bool IsSendInCoinJoinVisible { get; }
+
 	public ICommand? BroadcastPsbtCommand { get; set; }
 	public ICommand SegwitReceiveCommand { get; private set; }
 	public ICommand? TaprootReceiveCommand { get; private set; }
@@ -284,6 +299,11 @@ public partial class WalletViewModel : RoutableViewModel, IWalletViewModel
 	private ISearchItem CreateSendItem()
 	{
 		return new ActionableItem("Send", "Display wallet send dialog", () => { DefaultSendCommand.ExecuteIfCan(); return Task.CompletedTask; }, "Wallet", new[] { "Wallet", "Send", "Action", }) { Icon = "wallet_action_send", IsDefault = true, Priority = 1 };
+	}
+
+	private ISearchItem CreateSendInCoinJoinItem()
+	{
+		return new ActionableItem("Send in Coinjoin", "Pay in one of the next coinjoins", () => { SendInCoinJoinCommand.ExecuteIfCan(); return Task.CompletedTask; }, "Wallet", new[] { "Wallet", "Send", "Coinjoin", "Payment", "Action", }) { Icon = "wallet_action_coinjoin", IsDefault = true, Priority = 3 };
 	}
 
 	private ISearchItem CreateDonateItem()
