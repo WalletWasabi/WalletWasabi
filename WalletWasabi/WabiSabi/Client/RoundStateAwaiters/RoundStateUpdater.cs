@@ -2,8 +2,6 @@ using WalletWasabi.Services;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Client.StatusChangedEvents;
 using WalletWasabi.WabiSabi.Coordinator.PostRequests;
-using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Models;
 
 namespace WalletWasabi.WabiSabi.Client.RoundStateAwaiters;
 
@@ -106,11 +104,12 @@ public static class RoundStateUpdater
 		var updatedRoundStates = roundStates
 			.Where(rs => state.Rounds.ContainsKey(rs.Id))
 			.Select(rs => (NewRoundState: rs, CurrentRoundState: state.Rounds[rs.Id]))
-			.Select(x => x.NewRoundState with { CoinjoinState = x.NewRoundState.CoinjoinState.AddPreviousStates(x.CurrentRoundState.CoinjoinState, x.NewRoundState.Id) })
+			.Select(x => x.NewRoundState with { CoinjoinState = MergeCoinjoinStates(x.CurrentRoundState, x.NewRoundState) })
 			.ToList();
 
 		var newRoundStates = roundStates
-			.Where(rs => !state.Rounds.ContainsKey(rs.Id));
+			.Where(rs => !state.Rounds.ContainsKey(rs.Id))
+			.ToList();
 
 		if (newRoundStates.Any(r => !r.IsRoundIdMatching()))
 		{
@@ -119,11 +118,30 @@ public static class RoundStateUpdater
 				"Coordinator is cheating by creating rounds that do not match the parameters.");
 		}
 
+		foreach (var newRoundState in newRoundStates)
+		{
+			newRoundState.CoinjoinState.ValidateEvents(newRoundState.Id);
+		}
+
 		// Don't use ToImmutable dictionary, because that ruins the original order and makes the server unable to suggest a round preference.
 		// ToDo: ToDictionary doesn't guarantee the order by design so .NET team might change this out of our feet, so there's room for improvement here.
 		var finalRoundStates = newRoundStates.Concat(updatedRoundStates).ToDictionary(x => x.Id, x => x);
 
 		var completedAwaiters = state.Awaiters.Where(awaiter => awaiter.IsCompleted(finalRoundStates)).ToArray();
 		return (Rounds: finalRoundStates, Awaiters: state.Awaiters.RemoveRange(completedAwaiters));
+	}
+
+	private static MultipartyTransactionState MergeCoinjoinStates(RoundState currentRoundState, RoundState newRoundState)
+	{
+		// The input set is final once the output registration phase begins, so after that point
+		// a diff containing an input event can only come from a cheating coordinator.
+		if (currentRoundState.Phase >= Phase.OutputRegistration &&
+		    newRoundState.CoinjoinState.Events.OfType<InputAdded>().Any())
+		{
+			throw new InvalidOperationException(
+				"The coordinator is cheating by adding inputs after the connection confirmation phase ended.");
+		}
+
+		return newRoundState.CoinjoinState.AddPreviousStates(currentRoundState.CoinjoinState, newRoundState.Id);
 	}
 }
