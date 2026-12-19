@@ -70,4 +70,21 @@ public class UtxoPrisonWardenTests
 			await w2.StopAsync(CancellationToken.None);
 		}
 	}
+
+	[Fact]
+	public async Task UnreadableLineKeepsOtherOffendersAsync()
+	{
+		var workDir = Common.GetWorkDir();
+		await IoHelpers.TryDeleteDirectoryAsync(workDir);
+		Directory.CreateDirectory(workDir);
+		var prisonPath = Path.Combine(workDir, "Prison.txt");
+
+		var outpoint = BitcoinFactory.CreateOutPoint();
+		var offender = new Offender(outpoint, DateTimeOffset.UtcNow, new Cheating(uint256.One));
+		await File.WriteAllLinesAsync(prisonPath, ["1700000000,not an offender", offender.ToStringLine()]);
+
+		using var w = new Warden(prisonPath);
+
+		Assert.True(w.Prison.IsBanned(outpoint, new WabiSabiConfig().GetDoSConfiguration(), DateTimeOffset.UtcNow));
+	}
 }
