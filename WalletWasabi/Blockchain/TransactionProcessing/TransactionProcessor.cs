@@ -27,7 +27,7 @@ public class TransactionProcessor(
 
 	/// <summary>
 	/// Transactions we signed but whose Taproot inputs of ours cannot be verified because they also have foreign inputs (our coinjoins).
-	/// Once processed they are in the transaction store, so they only have to be remembered until they arrive.
+	/// Once the round ends the wallet saves the coinjoin costs, so they only have to be remembered until then.
 	/// </summary>
 	private readonly MemoryCache<uint256, bool> _signedByUs = new(SignedByUsExpiration);
 
@@ -125,8 +125,9 @@ public class TransactionProcessor(
 		}
 
 		// Anyone can forge a transaction with our Taproot coins next to a foreign input, because we cannot verify that signature.
-		// Only accept it unconfirmed when we signed it, or accepted it before (it is in our store, e.g. after a restart).
-		if (signatureCheck == SignatureCheck.Unverifiable && !_signedByUs.TryGet(txId, out _) && !TransactionStore.TryGetTransaction(txId, out _))
+		// Only accept it unconfirmed when we signed it, or when this wallet finished it as a coinjoin before (e.g. after a restart).
+		// Being in the transaction store is not enough: every wallet shares it.
+		if (signatureCheck == SignatureCheck.Unverifiable && !_signedByUs.TryGet(txId, out _) && KeyManager.GetCoinjoinCosts(txId) is null)
 		{
 			return result;
 		}

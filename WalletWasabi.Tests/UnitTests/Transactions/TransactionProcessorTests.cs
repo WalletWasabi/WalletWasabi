@@ -16,6 +16,7 @@ using WalletWasabi.Models;
 using WalletWasabi.Services;
 using WalletWasabi.Tests.Helpers;
 using WalletWasabi.Tests.UnitTests.Extensions;
+using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 using Xunit;
 
@@ -1932,14 +1933,14 @@ public class TransactionProcessorTests
 	}
 
 	[Fact]
-	public async Task UnverifiableTransactionFromOurStoreIsAcceptedAsync()
+	public async Task UnverifiableCoinjoinWeFinishedIsAcceptedAsync()
 	{
 		using var txStore = await CreateTransactionStoreAsync();
 		var transactionProcessor = CreateTransactionProcessor(txStore);
 
 		var coinZ = Assert.Single(transactionProcessor.Process(CreateCreditingTransaction(transactionProcessor.NewKey("Z", ScriptPubKeyType.TaprootBIP86).P2Taproot, Money.Coins(1m), height: 100)).ReceivedCoins);
 
-		// Our coinjoin was accepted before a restart, so it is in the store but no longer registered as signed by us.
+		// Our coinjoin finished before a restart: its costs are in the wallet file, but it is no longer registered as signed by us.
 		var coinjoin = new SmartTransaction(
 			CreateTransaction(
 				[coinZ.Outpoint, GetRandomOutPoint()],
@@ -1947,10 +1948,30 @@ public class TransactionProcessorTests
 				(Money.Coins(0.9m), BitcoinFactory.CreateScript())),
 			Height.Mempool);
 		txStore.AddOrUpdate(coinjoin);
+		transactionProcessor.KeyManager.AddCoinjoinCosts(coinjoin.GetHash(), CoinjoinCosts.Zero);
 
 		transactionProcessor.Process(coinjoin);
 
 		Assert.True(coinZ.IsSpent());
+	}
+
+	[Fact]
+	public async Task ForgedTaprootSpendPayingAnotherWalletIsNotAcceptedAsync()
+	{
+		using var txStore = await CreateTransactionStoreAsync();
+		var walletA = CreateTransactionProcessor(txStore);
+		var walletB = CreateTransactionProcessor(txStore);
+
+		var coinZ = Assert.Single(walletA.Process(CreateCreditingTransaction(walletA.NewKey("Z", ScriptPubKeyType.TaprootBIP86).P2Taproot, Money.Coins(1m), height: 100)).ReceivedCoins);
+		var forgedTx = new SmartTransaction(
+			CreateTransaction([coinZ.Outpoint, GetRandomOutPoint()], (Money.Coins(0.5m), walletB.NewKey("B").P2wpkhScript)),
+			Height.Mempool);
+
+		// Every wallet gets the transaction from the same NewTransactionInMempool event, and wallet B stores it in the shared store.
+		walletB.Process(forgedTx);
+		walletA.Process(forgedTx);
+
+		Assert.False(coinZ.IsSpent());
 	}
 
 	[Fact]
