@@ -45,6 +45,30 @@ public class TokenizerTests
 		}
 	}
 
+	[Theory]
+	[InlineData("\"a\\\\\" REASON=x", "a\\", " REASON=x")]
+	[InlineData("\"a\\\\\" B=\"c\"", "a\\", " B=\"c\"")]
+	[InlineData("\"a\\\\\\\"b\"", "a\\\"b", "")]
+	[InlineData("\"C:\\\\Tor\\\\\"", "C:\\Tor\\", "")]
+	[InlineData("\"\"", "", "")]
+	public void ReadQuotedStringWithEscapedBackslashes(string input, string expectedValue, string expectedRemainder)
+	{
+		(var value, var remainder) = Tokenizer.ReadQuotedString(input);
+
+		Assert.Equal(expectedValue, value);
+		Assert.Equal(expectedRemainder, remainder);
+	}
+
+	[Fact]
+	public void ReadKeyQuotedValueAssignmentWithTrailingEscapedBackslash()
+	{
+		var input = """COOKIEFILE="C:\\Tor\\" NEXT=1""";
+		(var value, var remainder) = Tokenizer.ReadKeyQuotedValueAssignment("COOKIEFILE", input);
+
+		Assert.Equal(@"C:\Tor\", value);
+		Assert.Equal("NEXT=1", remainder);
+	}
+
 	[Fact]
 	public void ReadKeyValueAssignment()
 	{

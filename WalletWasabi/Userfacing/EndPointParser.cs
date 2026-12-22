@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
 
@@ -19,7 +20,9 @@ public static class EndPointParser
 		}
 		else if (me is IPEndPoint ipEndPoint)
 		{
-			host = ipEndPoint.Address.ToString();
+			host = ipEndPoint.Address.AddressFamily == AddressFamily.InterNetworkV6
+				? $"[{ipEndPoint.Address}]"
+				: ipEndPoint.Address.ToString();
 			port = ipEndPoint.Port;
 		}
 		else

@@ -1,3 +1,4 @@
+using System.Text;
 using WalletWasabi.Tor.Control.Exceptions;
 
 namespace WalletWasabi.Tor.Control.Utils;
@@ -91,40 +92,39 @@ public static class Tokenizer
 			throw new TorControlReplyParseException("Quote character must be the first character in the input.");
 		}
 
-		startAt++;
-		int endAt = startAt;
-
-		if (endAt >= input.Length)
+		if (input.Length == 1)
 		{
 			throw new TorControlReplyParseException("Unexpected end of string.");
 		}
 
-		// Do not stop at escaped quotes (\").
-		while ((endAt = input.IndexOf('"', endAt)) != -1)
+		var value = new StringBuilder();
+
+		for (int i = 1; i < input.Length; i++)
 		{
-			if (input[endAt - 1] != '\\')
+			char c = input[i];
+
+			if (c == '"')
 			{
-				break;
+				return (value.ToString(), input[(i + 1)..]);
 			}
 
-			endAt++;
+			if (c == '\\' && i + 1 < input.Length)
+			{
+				char next = input[++i];
+
+				if (next is not ('\\' or '"'))
+				{
+					value.Append(c);
+				}
+
+				value.Append(next);
+				continue;
+			}
+
+			value.Append(c);
 		}
 
-		if (endAt == -1)
-		{
-			throw new TorControlReplyParseException($"Missing closing quote character.");
-		}
-
-		string value = input[startAt..endAt];
-		string remainder = (endAt == input.Length) ? "" : input[(endAt + 1)..];
-
-		// Unescape: \\ -> '
-		value = value.Replace(@"\\", @"\");
-
-		// Unescape: \" -> "
-		value = value.Replace("\\\"", "\"");
-
-		return (value, remainder);
+		throw new TorControlReplyParseException("Missing closing quote character.");
 	}
 
 	/// <summary>
