@@ -151,6 +151,7 @@
                     </Setter>
                     <Setter x:DataType="IUICommand" Property="Icon" Value="{Binding Icon}" />
                     <Setter x:DataType="IUICommand" Property="Command" Value="{Binding Command}" />
+                    <Setter x:DataType="IUICommand" Property="IsVisible" Value="{Binding IsVisible}" />
                   </ControlTheme>
                 </MenuFlyout.ItemContainerTheme>
               </MenuFlyout>

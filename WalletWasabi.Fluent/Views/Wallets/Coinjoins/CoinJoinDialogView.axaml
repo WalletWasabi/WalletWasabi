@@ -167,18 +167,10 @@
 
       <!-- Payments in coinjoin -->
       <StackPanel Spacing="10" IsVisible="{Binding IsCoinjoinAvailable}">
-        <DockPanel>
-          <TextBlock Text="Payments in coinjoin" Classes="h8" FontWeight="Bold" VerticalAlignment="Center" DockPanel.Dock="Left" />
-          <Button Command="{Binding AddPaymentCommand}" HorizontalAlignment="Right" Cursor="Hand">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <PathIcon Data="{StaticResource add_regular}" Height="14" />
-              <TextBlock Text="Add payment" />
-            </StackPanel>
-          </Button>
-        </DockPanel>
+        <TextBlock Text="Payments in coinjoin" Classes="h8" FontWeight="Bold" />
 
         <TextBlock IsVisible="{Binding !HasPayments}" Opacity="0.6" TextWrapping="Wrap"
-                   Text="No payments queued — queued payments are sent to their receivers inside the next coinjoin round." />
+                   Text="No payments queued. To pay someone inside one of your next coinjoins, use Send > In Coinjoin." />
 
         <ItemsControl ItemsSource="{Binding Payments}" IsVisible="{Binding HasPayments}">
           <ItemsControl.ItemTemplate>

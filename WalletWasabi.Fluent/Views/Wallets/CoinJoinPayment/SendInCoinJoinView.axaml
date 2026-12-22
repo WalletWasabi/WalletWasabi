@@ -2,25 +2,53 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             xmlns:vm="clr-namespace:WalletWasabi.Fluent.ViewModels.Wallets.CoinJoinPayment"
-             xmlns:coinJoinPayment="clr-namespace:WalletWasabi.Fluent.ViewModels.Wallets.CoinJoinPayment"
+             xmlns:vm="using:WalletWasabi.Fluent.ViewModels.Wallets.CoinJoinPayment"
+             xmlns:converters="clr-namespace:WalletWasabi.Fluent.Converters"
+             xmlns:helpers="clr-namespace:WalletWasabi.Fluent.Helpers"
              mc:Ignorable="d" d:DesignWidth="600" d:DesignHeight="400"
-             x:Class="WalletWasabi.Fluent.Views.Wallets.CoinJoinPayment.AddCoinJoinPaymentView"
-             x:DataType="coinJoinPayment:AddCoinJoinPaymentViewModel"
-             x:CompileBindings="True">
-             
+             x:DataType="vm:SendInCoinJoinViewModel"
+             x:CompileBindings="True"
+             x:Class="WalletWasabi.Fluent.Views.Wallets.CoinJoinPayment.SendInCoinJoinView">
+
+  <UserControl.Styles>
+    <Style Selector="FlyoutPresenter">
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="MinWidth" Value="0" />
+    </Style>
+
+    <Style Selector="FlyoutPresenter TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AcrylicTrimForeground}" />
+    </Style>
+
+    <Style Selector="FlyoutPresenter PathIcon">
+      <Setter Property="Foreground" Value="{DynamicResource AcrylicTrimForeground}" />
+    </Style>
+  </UserControl.Styles>
+
   <ContentArea Title="{Binding Title}"
+               Caption="The payment is made in one of your next coinjoins instead of in a transaction of its own."
                EnableBack="{Binding EnableBack}"
                EnableNext="True"
-               NextContent="Add Payment"
+               NextContent="Continue"
                EnableCancel="{Binding EnableCancel}"
                IsBusy="{Binding IsBusy}"
                ScrollViewer.VerticalScrollBarVisibility="Auto">
-    <ContentArea.Caption>
-      This payment will be queued and sent via coinjoin for enhanced privacy.
-    </ContentArea.Caption>
+    <Interaction.Behaviors>
+      <KeyDownTrigger Key="Enter" EventRoutingStrategy="Bubble" MarkAsHandled="False">
+        <InvokeCommandAction Command="{Binding NextCommand}"/>
+      </KeyDownTrigger>
+    </Interaction.Behaviors>
+    <ContentArea.TopContent>
+      <!-- Balance -->
+      <PrivacyContentControl PrivacyReplacementMode="Text" DockPanel.Dock="Top" HorizontalAlignment="Center" Classes="h8" Opacity="0.6">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+          <TextBlock Text="Balance:" />
+          <AmountControl Classes="WithFiat" Amount="{Binding Balance}" />
+        </StackPanel>
+      </PrivacyContentControl>
+    </ContentArea.TopContent>
 
-    <DockPanel LastChildFill="False">
+    <DockPanel LastChildFill="False" Margin="0,0,12,0">
       <DockPanel.Styles>
         <Style Selector="DockPanel > Label">
           <Setter Property="MinWidth" Value="80" />
@@ -45,14 +73,12 @@
         </Style>
       </DockPanel.Styles>
 
-      <!-- To Address -->
+      <!-- To -->
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" MaxHeight="63">
         <Label DockPanel.Dock="Left" Content="_To:" Target="toTb" />
-        <TextBox x:Name="toTb"
-                 MaxLength="250"
-                 Text="{Binding To}"
-                 Classes="monoSpaced"
-                 Watermark="Bitcoin address"
+
+        <TextBox x:Name="toTb" MaxLength="250" Text="{Binding To}" Classes="monoSpaced"
+                 Watermark="(e.g. Bitcoin address)"
                  ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
                  AcceptsReturn="False">
@@ -65,10 +91,13 @@
             <KeyDownTrigger Key="Enter" EventRoutingStrategy="Tunnel" MarkAsHandled="False">
               <InvokeCommandAction Command="{Binding #amountTb.FocusCommand}"/>
             </KeyDownTrigger>
+            <ShowWhenClipboardNotEmptyBehavior TargetControl="{Binding ElementName=PasteButtonForTo}" />
           </Interaction.Behaviors>
           <TextBox.InnerRightContent>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="10" Margin="10 0">
-              <AnimatedButton KeyboardNavigation.IsTabStop="False"
+              <!-- Paste button. -->
+              <AnimatedButton x:Name="PasteButtonForTo"
+                              KeyboardNavigation.IsTabStop="False"
                               Focusable="False"
                               Command="{Binding PasteCommand}"
                               ToolTip.Tip="Paste"
@@ -94,22 +123,41 @@
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,15">
         <Label DockPanel.Dock="Left" Content="_Amount:" Target="amountTb" />
         <DualCurrencyEntryBox x:Name="amountTb"
+                              KeyboardNavigation.IsTabStop="{Binding !IsFixedAmount}"
+                              IsReadOnly="{Binding IsFixedAmount}"
                               AmountBtc="{Binding AmountBtc}"
                               ConversionRate="{Binding ExchangeRate.Rate}"
                               CurrencyCode="BTC"
                               ConversionCurrencyCode="{Binding ExchangeRate.Ticker}"
                               IsConversionReversed="{Binding ConversionReversed, Mode=TwoWay}"
-                              ValidatePasteBalance="False" />
+                              BalanceBtc="{Binding Balance.Btc}"
+                              BalanceFiat="{Binding Balance.Fiat^.Value}"
+                              ValidatePasteBalance="False">
+          <DualCurrencyEntryBox.Resources>
+            <converters:BooleanConverter x:Key="SuggestionPlacementConverter"
+                                         TrueValue="{x:Static PlacementMode.BottomEdgeAlignedRight}"
+                                         FalseValue="{x:Static PlacementMode.BottomEdgeAlignedLeft}" />
+          </DualCurrencyEntryBox.Resources>
+          <Interaction.Behaviors>
+            <EventTriggerBehavior EventName="GotFocus">
+              <InvokeCommandAction Command="{Binding PasteFromClipboardCommand}" CommandParameter="{Binding #amountTb}" />
+            </EventTriggerBehavior>
+
+            <FlyoutSuggestionBehavior Target="{Binding #amountTb.LeftEntryBox}" Content="{Binding BitcoinContent}"
+                                      EqualityComparer="{x:Static helpers:AmountStringComparer.Instance}"
+                                      PlacementMode="{Binding ConversionReversed, Converter={StaticResource SuggestionPlacementConverter}}" />
+            <FlyoutSuggestionBehavior Target="{Binding #amountTb.RightEntryBox}" Content="{Binding FiatContent}"
+                                      EqualityComparer="{x:Static helpers:AmountStringComparer.Instance}"
+                                      PlacementMode="{Binding !ConversionReversed, Converter={StaticResource SuggestionPlacementConverter}}" />
+          </Interaction.Behaviors>
+        </DualCurrencyEntryBox>
       </DockPanel>
 
-      <!-- Info message -->
-      <InfoMessage DockPanel.Dock="Top" Margin="0,20,0,0" Opacity="0.6">
-        <TextBlock TextWrapping="Wrap">
-          <Run Text="Note:" FontWeight="SemiBold" />
-          <Run Text="Larger payments will not trigger if they exceed the value of the funds randomly selected for the coinjoin round." />
-        </TextBlock>
+      <!-- What to expect -->
+      <InfoMessage DockPanel.Dock="Top" Margin="80,10,0,0" Opacity="0.6">
+        <TextBlock TextWrapping="Wrap"
+                   Text="It can take a while, and it only happens while coinjoin is running. Queued payments can be followed and canceled in the Coinjoin dialog." />
       </InfoMessage>
-
     </DockPanel>
   </ContentArea>
 </UserControl>
