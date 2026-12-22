@@ -341,13 +341,13 @@ public class StepTransactionSigningTests
 		await arena.StopAsync(token);
 	}
 
-	private async Task<(Round Round, AliceClient AliceClient1, AliceClient AliceClient2)> CreateRoundWithOutputsReadyToSignAsync(Arena arena, IKeyChain keyChain, SmartCoin coin1, SmartCoin coin2)
+	private async Task<(Round Round, AliceClient AliceClient1, AliceClient AliceClient2)> CreateRoundWithOutputsReadyToSignAsync(Arena arena, ISigner keyChain, SmartCoin coin1, SmartCoin coin2)
 	{
 		var (round, aliceClients) = await CreateRoundWithOutputsReadyToSignAsync(arena, keyChain, [coin1, coin2]).ConfigureAwait(false);
 		return (round, aliceClients[0], aliceClients[1]);
 	}
 
-	private async Task<(Round Round, AliceClient[] AliceClients)> CreateRoundWithOutputsReadyToSignAsync(Arena arena, IKeyChain keyChain, params SmartCoin[] coins)
+	private async Task<(Round Round, AliceClient[] AliceClients)> CreateRoundWithOutputsReadyToSignAsync(Arena arena, ISigner keyChain, params SmartCoin[] coins)
 	{
 		using var cancellationTokenSource = new CancellationTokenSource(TestTimeout);
 		var token = cancellationTokenSource.Token;

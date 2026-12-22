@@ -22,13 +22,24 @@ public partial class HardwareWalletAuthDialogViewModel : AuthorizationDialogBase
 
 		EnableBack = false;
 
-		AuthorizationFailedMessage = $"Authorization failed.{Environment.NewLine}Please, check your device and try again.";
+		AuthorizationFailedMessage = DeviceFailedMessage;
 	}
+
+	private static string DeviceFailedMessage => $"Authorization failed.{Environment.NewLine}Please, check your device and try again.";
+	private static string LoggedOutMessage => $"Authorization failed.{Environment.NewLine}The wallet is logged out. Please, log in and try again.";
 
 	public WalletType WalletType { get; }
 
-	protected override Task<bool> AuthorizeAsync()
+	protected override async Task<bool> AuthorizeAsync()
 	{
-		return _wallet.AuthorizeTransactionAsync(_transactionAuthorizationInfo);
+		// A logged out wallet has no signer, so the device is never contacted: don't blame the device.
+		if (!_wallet.IsLoggedIn)
+		{
+			AuthorizationFailedMessage = LoggedOutMessage;
+			return false;
+		}
+
+		AuthorizationFailedMessage = DeviceFailedMessage;
+		return await _wallet.AuthorizeTransactionAsync(_transactionAuthorizationInfo);
 	}
 }

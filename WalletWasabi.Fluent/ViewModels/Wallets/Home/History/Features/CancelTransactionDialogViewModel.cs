@@ -4,6 +4,7 @@ using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
 using WalletWasabi.Fluent.Extensions;
+using WalletWasabi.Fluent.Helpers;
 using WalletWasabi.Fluent.Models.Wallets;
 using WalletWasabi.Fluent.ViewModels.Navigation;
 using WalletWasabi.Logging;
@@ -49,10 +50,10 @@ public partial class CancelTransactionDialogViewModel : RoutableViewModel
 
 		try
 		{
-			var isAuthorized = await AuthorizeForPasswordAsync();
-			if (isAuthorized)
+			var signedTransaction = await AuthorizationHelpers.AuthorizeAndSignAsync(UiContext, _wallet, cancellingTransaction.CancelTransaction);
+			if (signedTransaction is not null)
 			{
-				await _wallet.Transactions.SendAsync(cancellingTransaction.CancelTransaction);
+				await _wallet.Transactions.SendAsync(signedTransaction);
 				var (title, caption) = ("Success", "Your transaction has been successfully cancelled.");
 
 				var mainViewModel = UiContext.MainViewModel
@@ -60,7 +61,7 @@ public partial class CancelTransactionDialogViewModel : RoutableViewModel
 
 				var wallet = mainViewModel.NavBar.Wallets.First(x => x.Wallet.WalletName == _wallet.Name).Wallet;
 
-				UiContext.Navigate().To().SendSuccess(cancellingTransaction.CancelTransaction.Transaction, title, caption, NavigationTarget.CompactDialogScreen);
+				UiContext.Navigate().To().SendSuccess(signedTransaction.Transaction, title, caption, NavigationTarget.CompactDialogScreen);
 			}
 		}
 		catch (Exception ex)
@@ -71,15 +72,5 @@ public partial class CancelTransactionDialogViewModel : RoutableViewModel
 		}
 
 		IsBusy = false;
-	}
-
-	private async Task<bool> AuthorizeForPasswordAsync()
-	{
-		if (_wallet.Auth.HasPassword)
-		{
-			return await Navigate().To().PasswordAuthDialog(_wallet, "Send").GetResultAsync();
-		}
-
-		return true;
 	}
 }

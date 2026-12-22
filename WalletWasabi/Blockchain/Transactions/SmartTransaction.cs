@@ -246,13 +246,23 @@ public class SmartTransaction : IEquatable<SmartTransaction>
 		}
 	}
 
+	/// <summary>
+	/// Software wallets sign with their own keys and hardware wallets sign on the device through HWI.
+	/// Watch-only wallets cannot sign, and hardware wallets that prefer the PSBT workflow are airgapped,
+	/// so they cannot sign a replacement or child transaction either: speed up and cancel have no PSBT export.
+	/// </summary>
+	private static bool CanSignWithoutPsbtExport(KeyManager keyManager) =>
+		keyManager.IsHardwareWallet
+			? !keyManager.PreferPsbtWorkflow
+			: !keyManager.IsWatchOnly;
+
 	public bool IsCpfpable(KeyManager keyManager) =>
-		!keyManager.IsWatchOnly && !keyManager.IsHardwareWallet // [Difficultly] Watch-only and hardware wallets are problematic. It remains a ToDo for the future.
+		CanSignWithoutPsbtExport(keyManager)
 		&& !Confirmed // [Impossibility] We can only speed up unconfirmed transactions.
 		&& GetWalletOutputs(keyManager).Any(x => !x.IsSpent()); // [Impossibility] If I have an unspent wallet output, then we can CPFP it.
 
 	public bool IsRbfable(KeyManager keyManager) =>
-		!keyManager.IsWatchOnly && !keyManager.IsHardwareWallet // [Difficultly] Watch-only and hardware wallets are problematic. It remains a ToDo for the future.
+		CanSignWithoutPsbtExport(keyManager)
 		&& !Confirmed // [Impossibility] We can only speed up unconfirmed transactions.
 		&& !GetForeignInputs(keyManager).Any() // [Impossibility] Must not have foreign inputs, otherwise we couldn't do RBF.
 		&& WalletOutputs.All(x => !x.IsSpent()); // [Dangerous] All the outputs we know of should not be spent, otherwise we shouldn't do RBF.

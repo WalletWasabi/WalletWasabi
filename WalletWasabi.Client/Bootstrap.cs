@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using NBitcoin;
 using NBitcoin.JsonConverters;
@@ -18,6 +19,7 @@ using WalletWasabi.Client.Wallets.Exchange;
 using WalletWasabi.Helpers;
 using WalletWasabi.Rpc.JsonConverters;
 using WalletWasabi.Userfacing;
+using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.Wallets;
 
 namespace WalletWasabi.Client;
@@ -150,8 +152,8 @@ public class Scheme
 					allowUnconfirmed: true,
 					allowedInputs: allowedInputs);
 
-				// Sign the transaction if wallet has a key chain (not watch-only)
-				return wallet.KeyChain is { } signer ? result.Sign(signer).Transaction : result.Transaction;
+				// Sign the transaction only with the software signer. Hardware and watch-only wallets get it unsigned, as before.
+				return wallet.KeyChain is WasabiSoftwareSigner signer ? result.SignAsync(signer, CancellationToken.None).GetAwaiter().GetResult().Transaction : result.Transaction;
 			});
 
 		// Parse an address (Bitcoin address, silent payment address or BIP21 URI)

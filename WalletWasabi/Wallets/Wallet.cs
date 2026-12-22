@@ -114,7 +114,7 @@ public class Wallet : BackgroundService
 	public bool IsLoggedIn { get; private set; }
 	public string Password { get; set; }
 
-	public IKeyChain? KeyChain { get; private set; }
+	public ISigner? KeyChain { get; private set; }
 
 	public IDestinationProvider DestinationProvider { get; }
 
@@ -226,12 +226,16 @@ public class Wallet : BackgroundService
 		{
 			IsLoggedIn = true;
 			Password = "";
+			if (KeyManager.IsHardwareWallet)
+			{
+				KeyChain = new HardwareWalletSigner(Network, KeyManager.MasterFingerprint.Value);
+			}
 		}
 		else if (PasswordHelper.TryPassword(KeyManager, password))
 		{
 			IsLoggedIn = true;
 			Password = password;
-			KeyChain = new KeyChain(KeyManager, Password);
+			KeyChain = new WasabiSoftwareSigner(KeyManager, Password);
 		}
 
 		return IsLoggedIn;

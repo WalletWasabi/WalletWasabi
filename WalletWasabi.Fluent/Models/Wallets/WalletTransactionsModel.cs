@@ -147,9 +147,15 @@ public class WalletTransactionsModel : ReactiveObject, IDisposable
 			throw new InvalidOperationException($"Transaction not found! ID: {transaction.Id}");
 		}
 
-		var cancellingTransaction = _wallet.CancelTransaction(targetTransaction);
+		var cancellingTransaction = _wallet.BuildCancelTransaction(targetTransaction);
 
 		return new CancellingTransaction(transaction, cancellingTransaction, _walletModel.AmountProvider.Create(cancellingTransaction.Fee));
+	}
+
+	public async Task<SignedTransactionResult> SignAsync(UnsignedTransactionResult unsignedTransactionResult, CancellationToken cancellationToken)
+	{
+		var signer = _wallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+		return await unsignedTransactionResult.SignAsync(signer, cancellationToken);
 	}
 
 	public async Task SendAsync(SignedTransactionResult signedTransactionResult)

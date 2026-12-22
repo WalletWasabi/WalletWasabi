@@ -15,6 +15,7 @@ using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
 using WalletWasabi.Rpc;
+using WalletWasabi.WabiSabi.Client;
 using WalletWasabi.WabiSabi.Client.Batching;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
 using WalletWasabi.WabiSabi.Client.CoinJoin.Manager;
@@ -240,7 +241,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	}
 
 	[JsonRpcMethod("build")]
-	public string BuildTransaction(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
+	public async Task<string> BuildTransactionAsync(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
 	{
 		Guard.NotNull(nameof(payments), payments);
 		Guard.NotNull(nameof(coins), coins);
@@ -261,10 +262,10 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowUnconfirmed: true,
 			allowedInputs: coins);
 
-		// Sign the transaction if wallet is not watch-only
-		if (ActiveWallet!.KeyChain is {} signer)
+		// Sign the transaction only with the software signer. Hardware and watch-only wallets get it unsigned, as before.
+		if (ActiveWallet!.KeyChain is WasabiSoftwareSigner signer)
 		{
-			var signedResult = result.Sign(signer);
+			var signedResult = await result.SignAsync(signer, CancellationToken.None).ConfigureAwait(false);
 			return signedResult.Transaction.Transaction.ToHex();
 		}
 
@@ -276,7 +277,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	/// Potentially, the user can burn his money using this method, so be careful!
 	/// </summary>
 	[JsonRpcMethod("buildunsafetransaction")]
-	public string BuildUnsafeTransaction(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
+	public async Task<string> BuildUnsafeTransactionAsync(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
 	{
 		Guard.NotNull(nameof(payments), payments);
 		Guard.NotNull(nameof(coins), coins);
@@ -297,10 +298,10 @@ public class WasabiJsonRpcService : IJsonRpcService
 			allowUnconfirmed: true,
 			allowedInputs: coins);
 
-		// Sign the transaction if wallet is not watch-only
-		if (ActiveWallet!.KeyChain is {} signer)
+		// Sign the transaction only with the software signer. Hardware and watch-only wallets get it unsigned, as before.
+		if (ActiveWallet!.KeyChain is WasabiSoftwareSigner signer)
 		{
-			var signedResult = result.Sign(signer);
+			var signedResult = await result.SignAsync(signer, CancellationToken.None).ConfigureAwait(false);
 			return signedResult.Transaction.Transaction.ToHex();
 		}
 
@@ -396,7 +397,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	public async Task<JsonRpcResult> SendTransactionAsync(PaymentInfo[] payments, OutPoint[] coins, int? feeTarget = null, decimal? feeRate = null, string? password = null)
 	{
 		password ??= "";
-		var txHex = BuildTransaction(payments, coins, feeTarget, feeRate, password);
+		var txHex = await BuildTransactionAsync(payments, coins, feeTarget, feeRate, password).ConfigureAwait(false);
 		var smartTx = new SmartTransaction(Transaction.Parse(txHex, Global.Network), Height.Mempool);
 
 		await Global.TransactionBroadcaster.SendTransactionAsync(smartTx).ConfigureAwait(false);
@@ -408,7 +409,7 @@ public class WasabiJsonRpcService : IJsonRpcService
 	}
 
 	[JsonRpcMethod("canceltransaction")]
-	public string BuildCancelTransaction(uint256 txId, string password = "")
+	public async Task<string> BuildCancelTransactionAsync(uint256 txId, string password = "")
 	{
 		Guard.NotNull(nameof(txId), txId);
 		var activeWallet = Guard.NotNull(nameof(ActiveWallet), ActiveWallet);
@@ -420,9 +421,10 @@ public class WasabiJsonRpcService : IJsonRpcService
 			throw new NotSupportedException($"Unknown transaction {txId}");
 		}
 
-		var cancellationResult = activeWallet.CancelTransaction(smartTransactionToCancel);
-		var cancellationSmartTransaction = cancellationResult.Transaction;
-		return cancellationSmartTransaction.Transaction.ToHex();
+		var signer = activeWallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
+		var unsignedCancellation = activeWallet.BuildCancelTransaction(smartTransactionToCancel);
+		var cancellationResult = await unsignedCancellation.SignAsync(signer, CancellationToken.None).ConfigureAwait(false);
+		return cancellationResult.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("speeduptransaction")]
@@ -438,8 +440,10 @@ public class WasabiJsonRpcService : IJsonRpcService
 			throw new NotSupportedException($"Unknown transaction {txId}");
 		}
 
+		var signer = activeWallet.KeyChain ?? throw new InvalidOperationException("Cannot sign: wallet is read-only.");
 		var speedUpResult = await activeWallet.SpeedUpTransactionAsync(transactionToSpeedUp, null, CancellationToken.None).ConfigureAwait(false);
-		return speedUpResult.BoostingTransaction.Transaction.Transaction.ToHex();
+		var boostingTransaction = await speedUpResult.BoostingTransaction.SignAsync(signer, CancellationToken.None).ConfigureAwait(false);
+		return boostingTransaction.Transaction.Transaction.ToHex();
 	}
 
 	[JsonRpcMethod("broadcast", initializable: false)]

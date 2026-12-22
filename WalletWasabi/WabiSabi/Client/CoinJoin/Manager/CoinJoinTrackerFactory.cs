@@ -34,9 +34,10 @@ public class CoinJoinTrackerFactory
 	{
 		_liquidityClueProvider.InitLiquidityClue(wallet);
 
-		if (wallet.KeyChain is null)
+		// Coinjoins need ownership proofs and unattended signing, which only the software signer provides.
+		if (wallet.KeyChain is not WasabiSoftwareSigner signer)
 		{
-			throw new NotSupportedException("Wallet has no key chain.");
+			throw new NotSupportedException("Only wallets with a software signer can participate in coinjoins.");
 		}
 
 		// The only use-case when we set consolidation mode to true, when we are mixing to another wallet.
@@ -50,7 +51,7 @@ public class CoinJoinTrackerFactory
 
 		var coinJoinClient = new CoinJoinClient(
 			ArenaRequestHandlerFactory,
-			wallet.KeyChain,
+			signer,
 			GetOrCreateOutputProvider(wallet: wallet, outputWallet: outputWallet),
 			_roundStatusProvider,
 			coinSelector,

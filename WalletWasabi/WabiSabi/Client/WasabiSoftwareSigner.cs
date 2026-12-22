@@ -1,14 +1,16 @@
+using System.Threading;
+using System.Threading.Tasks;
 using WalletWasabi.Wallets.SilentPayment;
 
 namespace WalletWasabi.WabiSabi.Client;
 
-public class KeyChain : IKeyChain
+public class WasabiSoftwareSigner : ISigner
 {
-	public KeyChain(KeyManager keyManager, string password)
+	public WasabiSoftwareSigner(KeyManager keyManager, string password)
 	{
 		if (keyManager.IsWatchOnly)
 		{
-			throw new ArgumentException("A watch-only key manager cannot be used to initialize a key chain.");
+			throw new ArgumentException("A watch-only key manager cannot be used to initialize a software signer.");
 		}
 
 		_keyManager = keyManager;
@@ -33,8 +35,26 @@ public class KeyChain : IKeyChain
 		return Extensions.NBitcoinExtensions.GetOwnershipProof(masterKey, secret, destination.ScriptPubKey, commitmentData);
 	}
 
-	public PSBT Sign(PSBT psbt)
+	public Task<PSBT> SignAsync(PSBT psbt, CancellationToken cancellationToken)
 	{
+		try
+		{
+			return Task.FromResult(Sign(psbt, cancellationToken));
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			return Task.FromCanceled<PSBT>(cancellationToken);
+		}
+		catch (Exception ex)
+		{
+			return Task.FromException<PSBT>(ex);
+		}
+	}
+
+	private PSBT Sign(PSBT psbt, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+
 		if (psbt.Inputs.Count == 0)
 		{
 			throw new InvalidOperationException("No inputs to sign.");
@@ -58,6 +78,8 @@ public class KeyChain : IKeyChain
 		// Sign inputs
 		foreach (var input in psbt.Inputs)
 		{
+			cancellationToken.ThrowIfCancellationRequested();
+
 			if (input.GetTxOut() is { } utxo && _keyManager.TryGetKeyForScriptPubKey(utxo.ScriptPubKey, out var hdPubKey))
 			{
 				var key = masterKey.Derive(hdPubKey.FullKeyPath).PrivateKey;

@@ -186,11 +186,11 @@ public class ArenaClient
 	public async Task SignTransactionAsync(
 		uint256 roundId,
 		Coin coin,
-		IKeyChain keyChain,
+		ISigner keyChain,
 		PSBT unsignedPsbt,
 		CancellationToken cancellationToken)
 	{
-		var psbt = keyChain.Sign(unsignedPsbt.Clone());
+		var psbt = await keyChain.SignAsync(unsignedPsbt.Clone(), cancellationToken).ConfigureAwait(false);
 		var psbtInput = psbt.Inputs.FindIndexedInput(coin.Outpoint)
 		                ?? throw new InvalidOperationException("Missing input.");
 
