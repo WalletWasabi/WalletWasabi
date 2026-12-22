@@ -71,6 +71,9 @@ public class CoinJoinTracker : IDisposable
 				// This captures the txId immediately so we can reconcile later if the round
 				// outcome is unknown.
 				Wallet.BatchedPayments.MovePaymentsToSigned(transactionSigned.TransactionId, transactionSigned.Inputs);
+
+				// The signatures of our Taproot inputs cannot be verified in a coinjoin, so tell the processor to expect it.
+				Wallet.TransactionProcessor.AddSignedByUs(transactionSigned.TransactionId);
 				break;
 
 			case RoundEnded roundEnded:

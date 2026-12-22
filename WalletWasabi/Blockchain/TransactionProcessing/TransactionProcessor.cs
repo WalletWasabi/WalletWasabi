@@ -23,6 +23,14 @@ public class TransactionProcessor(
 	public AllTransactionStore TransactionStore { get; } = transactionStore;
 	private readonly MemoryCache<uint256, bool> _aware = new(AwareExpiration);
 
+	private static readonly TimeSpan SignedByUsExpiration = TimeSpan.FromHours(1);
+
+	/// <summary>
+	/// Transactions we signed but whose Taproot inputs of ours cannot be verified because they also have foreign inputs (our coinjoins).
+	/// Once the round ends the wallet saves the coinjoin costs, so they only have to be remembered until then.
+	/// </summary>
+	private readonly MemoryCache<uint256, bool> _signedByUs = new(SignedByUsExpiration);
+
 	public KeyManager KeyManager { get; } = keyManager;
 
 	public CoinsRegistry Coins { get; } = new();
@@ -50,6 +58,15 @@ public class TransactionProcessor(
 
 	public IEnumerable<ProcessedResult> Process(params SmartTransaction[] txs)
 		=> Process(txs as IEnumerable<SmartTransaction>);
+
+	/// <summary>
+	/// Registers a transaction we signed (a coinjoin), so it is accepted unconfirmed although the signatures of
+	/// our Taproot inputs cannot be verified.
+	/// </summary>
+	public void AddSignedByUs(uint256 txId)
+	{
+		_signedByUs.TryAdd(txId, true, SignedByUsExpiration);
+	}
 
 	/// <summary>
 	/// Was the transaction already processed by the transaction processor?
@@ -89,18 +106,28 @@ public class TransactionProcessor(
 			return result;
 		}
 
+		uint256 txId = tx.GetHash();
+		var myInputs = Coins.GetMyInputs(tx);
+
 		// Reject what consensus rejects (duplicate inputs, for example) before it can corrupt the coins registry.
-		if (!tx.Confirmed && tx.Transaction.Check() != TransactionCheckResult.Success)
+		// Most relayed transactions are not ours, so only pay for the check when the transaction touches the wallet.
+		if (!tx.Confirmed && TouchesWallet(tx.Transaction, myInputs) && tx.Transaction.Check() != TransactionCheckResult.Success)
 		{
 			return result;
 		}
 
-		uint256 txId = tx.GetHash();
-
 		// Unconfirmed transactions come from untrusted peers, so never let one spend our coins without our signatures.
 		// Context: https://github.com/spesmilo/electrum/security/advisories/GHSA-6jp4-8v48-cc5v
-		var myInputs = Coins.GetMyInputs(tx);
-		if (!tx.Confirmed && !AreSignaturesValid(tx.Transaction, myInputs))
+		var signatureCheck = tx.Confirmed ? SignatureCheck.Valid : CheckSignatures(tx.Transaction, myInputs);
+		if (signatureCheck == SignatureCheck.Invalid)
+		{
+			return result;
+		}
+
+		// Anyone can forge a transaction with our Taproot coins next to a foreign input, because we cannot verify that signature.
+		// Only accept it unconfirmed when we signed it, or when this wallet finished it as a coinjoin before (e.g. after a restart).
+		// Being in the transaction store is not enough: every wallet shares it.
+		if (signatureCheck == SignatureCheck.Unverifiable && !_signedByUs.TryGet(txId, out _) && KeyManager.GetCoinjoinCosts(txId) is null)
 		{
 			return result;
 		}
@@ -140,9 +167,14 @@ public class TransactionProcessor(
 
 			var doubleSpentTransactions = doubleSpentCoins.Select(x => x.SpenderTransaction!).Concat(doubleSpentSpenders.Select(x => x.Transaction)).ToHashSet();
 
+			// A transaction with no outputs of ours is not "known" by the registry, but it is still not a double spend of itself.
+			doubleSpentTransactions.RemoveWhere(x => x.GetHash() == txId);
+
 			// An unconfirmed transaction cannot replace or double-spend an already-confirmed transaction.
 			if (!tx.Confirmed && doubleSpentTransactions.Any(x => x.Confirmed))
 			{
+				// It can be a stale transaction loaded from disk, which is no longer valid.
+				TransactionStore.MempoolStore.TryRemove(txId, out _);
 				return result;
 			}
 
@@ -151,57 +183,58 @@ public class TransactionProcessor(
 				tx.SetReplacement();
 			}
 
+			var undoneTxIds = new HashSet<uint256>();
 			if (tx.Height == Height.Mempool)
 			{
 				// if the received transaction is spending at least one input already
 				// spent by a previous unconfirmed transaction then it is not considered a double
 				// spending transaction but a replacement transaction.
-				foreach (var replacedTxId in doubleSpentTransactions.Select(x => x.GetHash()).Where(id => id != txId))
+				foreach (var replacedTxId in doubleSpentTransactions.Select(x => x.GetHash()))
 				{
 					// Undo the replaced transactions by removing the coins they created (if other coin
 					// spends it, remove that too and so on) and restoring those that they replaced.
 					// After undoing the replaced transactions it will process the replacement transaction.
-					var (replaced, restored) = Coins.Undo(replacedTxId);
+					var (replaced, restored, undone) = Coins.Undo(replacedTxId);
+					undoneTxIds.UnionWith(undone);
 
 					result.ReplacedCoins.AddRange(replaced);
 					result.RestoredCoins.AddRange(restored);
 				}
-
-				// Undoing a child first restores the coin that undoing its parent then removes.
-				result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
 			}
 			else // new confirmation always enjoys priority
 			{
+				// Every unconfirmed transaction that conflicts with a confirmed one is invalid now, so undo all of them.
+				// That also returns their other inputs, which are spendable again.
+				var isDoubleSpend = false;
 				foreach (var doubleSpentTx in doubleSpentTransactions)
 				{
 					var unconfirmedDoubleSpentTxId = doubleSpentTx.GetHash();
-					if (TransactionStore.MempoolStore.TryGetTransaction(unconfirmedDoubleSpentTxId, out var replacedTx) && replacedTx.IsReplacement)
-					{
-						var (replaced, restored) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					var isReplacement = TransactionStore.MempoolStore.TryGetTransaction(unconfirmedDoubleSpentTxId, out var replacedTx) && replacedTx.IsReplacement;
+					var (replaced, restored, undone) = Coins.Undo(unconfirmedDoubleSpentTxId);
+					undoneTxIds.UnionWith(undone);
+					result.RestoredCoins.AddRange(restored);
 
+					if (isReplacement)
+					{
 						result.ReplacedCoins.AddRange(replaced);
-						result.RestoredCoins.AddRange(restored);
 					}
 					else
 					{
-						// remove double spent spenders recursively (if other coin spends it, remove that too and so on), will add later if they came to our keys
-						foreach (var doubleSpentTxid in doubleSpentSpenders.Select(x => x.TransactionId).Distinct())
-						{
-							Coins.Undo(doubleSpentTxid);
-						}
-
-						result.SuccessfullyDoubleSpentCoins.AddRange(doubleSpentSpenders);
+						isDoubleSpend = true;
 					}
+				}
+
+				if (isDoubleSpend)
+				{
+					result.SuccessfullyDoubleSpentCoins.AddRange(doubleSpentSpenders.Distinct());
 				}
 			}
 
-			// Recursively double spent transactions could be here.
-			foreach (var doubleSpentTx in result.ReplacedCoins.Select(coin => coin.Transaction))
-			{
-				doubleSpentTransactions.Add(doubleSpentTx);
-			}
+			// Undoing a child first restores the coin that undoing its parent then removes.
+			result.RestoredCoins.RemoveAll(c => result.ReplacedCoins.Contains(c));
 
-			foreach (var replacedTransactionId in doubleSpentTransactions.Select(x => x.GetHash()))
+			// The undone transactions include their descendants, which can be spends without outputs of ours.
+			foreach (var replacedTransactionId in doubleSpentTransactions.Select(x => x.GetHash()).Concat(undoneTxIds))
 			{
 				TransactionStore.MempoolStore.TryRemove(replacedTransactionId, out _);
 			}
@@ -303,7 +336,22 @@ public class TransactionProcessor(
 		}
 	}
 
-	private static bool AreSignaturesValid(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
+	/// <returns><c>true</c> if the transaction spends our coins, conflicts with one of our transactions or pays to our keys.</returns>
+	private bool TouchesWallet(Transaction tx, IReadOnlyList<SmartCoin> myInputs) =>
+		myInputs.Count != 0
+		|| tx.Inputs.Any(input => Coins.TryGetCoinsByInputPrevOut(input.PrevOut, out _))
+		|| tx.Outputs.Any(output => KeyManager.TryGetKeyForScriptPubKey(output.ScriptPubKey, out _));
+
+	private enum SignatureCheck
+	{
+		Valid,
+		Invalid,
+
+		/// <summary>The transaction spends Taproot coins of ours next to foreign inputs, so their signatures cannot be verified.</summary>
+		Unverifiable
+	}
+
+	private static SignatureCheck CheckSignatures(Transaction tx, IReadOnlyList<SmartCoin> myInputs)
 	{
 		var myCoins = myInputs.DistinctBy(x => x.Outpoint).ToDictionary(x => x.Outpoint, x => x.Coin);
 		var allInputsAreMine = tx.Inputs.All(x => myCoins.ContainsKey(x.PrevOut));
@@ -311,12 +359,27 @@ public class TransactionProcessor(
 			? tx.PrecomputeTransactionData(tx.Inputs.Select(x => myCoins[x.PrevOut].TxOut).ToArray())
 			: tx.PrecomputeTransactionData();
 
-		// Taproot signatures commit to every spent output, so we can only verify them when all the inputs are ours.
-		// We never RBF a transaction with foreign inputs, so skipping those cannot trick us into signing a payment.
-		return tx.Inputs.AsIndexedInputs().All(input =>
-			!myCoins.TryGetValue(input.PrevOut, out var coin)
-			|| (!allInputsAreMine && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot))
-			|| input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _));
+		var check = SignatureCheck.Valid;
+		foreach (var input in tx.Inputs.AsIndexedInputs())
+		{
+			if (!myCoins.TryGetValue(input.PrevOut, out var coin))
+			{
+				continue;
+			}
+
+			// Taproot signatures commit to every spent output, so we can only verify them when all the inputs are ours.
+			// We never RBF a transaction with foreign inputs, so skipping those cannot trick us into signing a payment.
+			if (!allInputsAreMine && coin.ScriptPubKey.IsScriptType(ScriptType.Taproot))
+			{
+				check = SignatureCheck.Unverifiable;
+			}
+			else if (!input.VerifyScript(coin, ScriptVerify.Standard, precomputedData, out _))
+			{
+				return SignatureCheck.Invalid;
+			}
+		}
+
+		return check;
 	}
 
 	private bool CanBeConsideredDustAttack(TxOut output, HdPubKey hdPubKey, bool weAreAmongTheSender) =>
