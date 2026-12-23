@@ -201,7 +201,13 @@ public class StepTransactionSigningTests
 		alice3.ConfirmedConnection = true;
 		alice3.ReadyToSign = true;
 		round.Alices.Add(alice3);
-		round.CoinjoinState = round.Assert<ConstructionState>().AddInput(alice3.Coin, alice3.OwnershipProof, WabiSabiFactory.CreateCommitmentData(round.Id));
+
+		// Inputs can only be added before outputs, so the input is added to the state
+		// as it was before the outputs were registered and the outputs are re-appended.
+		var coinjoin = round.Assert<ConstructionState>();
+		var inputsOnlyState = coinjoin with { Events = coinjoin.Events.RemoveAll(e => e is OutputAdded) };
+		var withExtraInput = inputsOnlyState.AddInput(alice3.Coin, alice3.OwnershipProof, WabiSabiFactory.CreateCommitmentData(round.Id));
+		round.CoinjoinState = withExtraInput with { Events = withExtraInput.Events.AddRange(coinjoin.Events.Where(e => e is OutputAdded)) };
 		await arena.TriggerAndWaitRoundAsync(token);
 		Assert.Equal(Phase.TransactionSigning, round.Phase);
 

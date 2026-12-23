@@ -133,6 +133,15 @@ public class StepOutputRegistrationTests
 		var (amountCredentials1, vsizeCredentials1) = (alices[0].IssuedAmountCredentials, alices[0].IssuedVsizeCredentials);
 		var (amountCredentials2, vsizeCredentials2) = (alices[1].IssuedAmountCredentials, alices[1].IssuedVsizeCredentials);
 
+		// Add another input. The input must be able to pay for itself, but
+		// the remaining amount after deducting the fees needs to be less
+		// than the minimum.
+		var txParameters = round.Parameters;
+		var extraAlice = WabiSabiFactory.CreateAlice(round.Parameters.MiningFeeRate.GetFee(Constants.P2wpkhInputVirtualSize) + txParameters.AllowedOutputAmounts.Min - new Money(1L), round);
+		extraAlice.ReadyToSign = true;
+		round.Alices.Add(extraAlice);
+		round.CoinjoinState = round.Assert<ConstructionState>().AddInput(extraAlice.Coin, extraAlice.OwnershipProof, WabiSabiFactory.CreateCommitmentData(round.Id));
+
 		// Register outputs.
 		var bobClient = new BobClient(round.Id, arenaClient);
 		using var destinationKey1 = new Key();
@@ -150,15 +159,6 @@ public class StepOutputRegistrationTests
 			token);
 		await alices[0].ReadyToSignAsync(token);
 		await alices[1].ReadyToSignAsync(token);
-
-		// Add another input. The input must be able to pay for itself, but
-		// the remaining amount after deducting the fees needs to be less
-		// than the minimum.
-		var txParameters = round.Parameters;
-		var extraAlice = WabiSabiFactory.CreateAlice(round.Parameters.MiningFeeRate.GetFee(Constants.P2wpkhInputVirtualSize) + txParameters.AllowedOutputAmounts.Min - new Money(1L), round);
-		extraAlice.ReadyToSign = true;
-		round.Alices.Add(extraAlice);
-		round.CoinjoinState = round.Assert<ConstructionState>().AddInput(extraAlice.Coin, extraAlice.OwnershipProof, WabiSabiFactory.CreateCommitmentData(round.Id));
 
 		await arena.TriggerAndWaitRoundAsync(token);
 		Assert.Equal(Phase.TransactionSigning, round.Phase);
