@@ -73,6 +73,15 @@ public class P2pConnectionManager : IDisposable
 	/// </remarks>
 	private const int DnsQueriesPerSeedOverTor = 4;
 
+	/// <summary>How many of the <see cref="DnsQueriesPerSeedOverTor"/> queries ask the DNS seed for nodes that serve compact filters.</summary>
+	private const int CompactFilterDnsQueriesPerSeedOverTor = 2;
+
+	/// <summary>
+	/// A DNS seed answers a name with this prefix only with nodes that have all of these service bits:
+	/// <c>NODE_NETWORK | NODE_WITNESS | NODE_COMPACT_FILTERS</c> (0x49).
+	/// </summary>
+	private const string CompactFilterNodesDnsPrefix = "x49.";
+
 	private static readonly TimeSpan ReconnectCooldown = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan QuickDisconnectThreshold = TimeSpan.FromSeconds(30);
 	private static readonly TimeSpan MaintainInterval = TimeSpan.FromSeconds(6);
@@ -900,6 +909,31 @@ public class P2pConnectionManager : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// The names to resolve. Few nodes serve compact filters, and only a handful of addresses come from the DNS seeds,
+	/// so part of the questions ask for such nodes directly instead of leaving it to chance.
+	/// </summary>
+	/// <param name="overTor">Tor returns one address per query, so every seed is asked several times.</param>
+	internal static IEnumerable<string> GetDnsSeedQueries(IEnumerable<string> seedHosts, bool overTor)
+	{
+		var (anyNodes, compactFilterNodes) = overTor
+			? (DnsQueriesPerSeedOverTor - CompactFilterDnsQueriesPerSeedOverTor, CompactFilterDnsQueriesPerSeedOverTor)
+			: (1, 1);
+
+		foreach (var host in seedHosts)
+		{
+			for (var i = 0; i < anyNodes; i++)
+			{
+				yield return host;
+			}
+
+			for (var i = 0; i < compactFilterNodes; i++)
+			{
+				yield return CompactFilterNodesDnsPrefix + host;
+			}
+		}
+	}
+
 	private async Task SeedFromDnsAsync(CancellationToken cancellationToken)
 	{
 		Logger.LogInfo("Seeding from DNS...");
@@ -916,11 +950,7 @@ public class P2pConnectionManager : IDisposable
 			}
 		}
 
-		var dnsHosts = _network.DNSSeeds.Select(x => x.Host);
-		if (_dnsResolver is DnsSocksResolver)
-		{
-			dnsHosts = Enumerable.Repeat(dnsHosts, DnsQueriesPerSeedOverTor).SelectMany(x => x).Shuffle();
-		}
+		var dnsHosts = GetDnsSeedQueries(_network.DNSSeeds.Select(x => x.Host), overTor: _dnsResolver is DnsSocksResolver).Shuffle();
 
 		var map = dnsHosts.ToDictionary(GetAddressesFromDnsAsync, host => host);
 
