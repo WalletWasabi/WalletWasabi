@@ -240,6 +240,9 @@ public class Wallet : BackgroundService
 	public void Logout()
 	{
 		IsLoggedIn = false;
+		Password = "";
+		KeyChain = null;
+		KeyManager.ClearCachedMasterKey();
 	}
 
 	/// <inheritdoc/>
