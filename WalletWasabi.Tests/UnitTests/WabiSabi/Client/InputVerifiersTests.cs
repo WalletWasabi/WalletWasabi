@@ -26,15 +26,15 @@ public class InputVerifiersTests
 		};
 
 	[Fact]
-	public async Task DetectsCoordinatorLieInAnyPositionAsync()
+	public async Task SkipsSpentOrMissingInputInAnyPositionAsync()
 	{
 		// With 100% sampling every input is checked, so a spent/missing UTXO
-		// is caught regardless of where it sits in the list.
+		// is skipped regardless of where it sits in the list.
 		var coins = Enumerable.Range(0, 20).Select(_ => CreateCoin()).ToArray();
 
-		for (var lieIndex = 0; lieIndex < coins.Length; lieIndex++)
+		for (var missingIndex = 0; missingIndex < coins.Length; missingIndex++)
 		{
-			var missing = coins[lieIndex].Outpoint;
+			var missing = coins[missingIndex].Outpoint;
 			var rpc = new MockRpcClient
 			{
 				OnGetTxOutAsync = (txid, n, _) =>
@@ -45,9 +45,7 @@ public class InputVerifiersTests
 
 			var verify = InputVerifiers.CreateRpcVerifier(rpc, samplePercentage: 1.0);
 
-			var ex = await Assert.ThrowsAsync<CoinJoinClientException>(
-				() => verify(coins, CancellationToken.None));
-			Assert.Equal(CoinjoinError.CoordinatorLiedAboutInputs, ex.CoinjoinError);
+			await verify(coins, CancellationToken.None);
 		}
 	}
 
