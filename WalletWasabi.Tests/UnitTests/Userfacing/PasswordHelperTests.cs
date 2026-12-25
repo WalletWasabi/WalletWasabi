@@ -48,4 +48,30 @@ public class PasswordHelperTests
 
 		Assert.True(PasswordHelper.IsTooLong(badPassword));
 	}
+
+	[Fact]
+	public void ClearCachedMasterKeyTest()
+	{
+		string password = "Hello";
+		var keyManager = KeyManager.CreateNew(out _, password, Network.Main);
+
+		// The master key is decrypted once and then served from the cache.
+		var masterKey = keyManager.GetMasterExtKey(password);
+		Assert.Same(masterKey, keyManager.GetMasterExtKey(password));
+
+		keyManager.ClearCachedMasterKey();
+
+		// After clearing, the key is decrypted again from the encrypted secret.
+		var decryptedAgain = keyManager.GetMasterExtKey(password);
+		Assert.NotSame(masterKey, decryptedAgain);
+		Assert.Equal(masterKey.ToString(Network.Main), decryptedAgain.ToString(Network.Main));
+
+		// A wrong passphrase is still rejected after clearing.
+		keyManager.ClearCachedMasterKey();
+		Assert.Throws<SecurityException>(() => keyManager.GetMasterExtKey("wrong"));
+
+		// Clearing an empty cache is a no-op.
+		keyManager.ClearCachedMasterKey();
+		keyManager.ClearCachedMasterKey();
+	}
 }

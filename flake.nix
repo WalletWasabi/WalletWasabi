@@ -19,6 +19,20 @@
           src = ./.;
         };
 
+        # Same entry as the .deb and AppImage in Contrib/release.sh.
+        # StartupWMClass has to match WmClass in AppBuilderExtension.cs.
+        desktopItem = pkgs.makeDesktopItem {
+          name = "wasabi";
+          desktopName = "Wasabi Wallet";
+          genericName = "Bitcoin Wallet";
+          comment = "Privacy focused Bitcoin wallet.";
+          exec = "wasabi";
+          icon = "wasabi";
+          startupWMClass = "Wasabi Wallet";
+          categories = [ "Office" "Finance" ];
+          keywords = [ "bitcoin" "wallet" "crypto" "blockchain" "wasabi" "privacy" "anon" "awesome" ];
+        };
+
         # Common build settings for all configurations
         commonBuildAttrs = rec {
           pname = "WalletWasabi";
@@ -43,6 +57,13 @@
           preFixup = ''
             wrapDotnetProgram $out/lib/${pname}/WalletWasabi.Fluent.Desktop $out/bin/wasabi
             wrapDotnetProgram $out/lib/${pname}/WalletWasabi.Coordinator $out/bin/wasabi-coordinator
+          '';
+
+          postInstall = ''
+            install -Dm644 -t $out/share/applications ${desktopItem}/share/applications/wasabi.desktop
+            for size in 16 24 32 48 256; do
+              install -Dm644 Contrib/Assets/WasabiLogo$size.png $out/share/icons/hicolor/"$size"x"$size"/apps/wasabi.png
+            done
           '';
 
           binaries = "BundledApps/Binaries/linux-x64";
