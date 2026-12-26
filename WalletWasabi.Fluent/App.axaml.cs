@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using NBitcoin;
 using WalletWasabi.Announcements;
 using WalletWasabi.Fluent.Models.ClientConfig;
@@ -19,6 +20,7 @@ public class App : Application
 {
 	private readonly bool _startInBg;
 	private readonly Func<Task>? _backendInitializeAsync;
+	private readonly Action? _backendStop;
 	private ApplicationStateManager? _applicationStateManager;
 
 	public App()
@@ -26,10 +28,11 @@ public class App : Application
 		Name = "Wasabi Wallet";
 	}
 
-	public App(Func<Task> backendInitializeAsync, bool startInBg) : this()
+	public App(Func<Task> backendInitializeAsync, Action backendStop, bool startInBg) : this()
 	{
 		_startInBg = startInBg;
 		_backendInitializeAsync = backendInitializeAsync;
+		_backendStop = backendStop;
 	}
 
 	public override void Initialize()
@@ -54,6 +57,7 @@ public class App : Application
 				{
 					mainViewModel.ClearStacks();
 					uiContext.HealthMonitor.Dispose();
+					StopBackend();
 				};
 
 				RxApp.MainThreadScheduler.Schedule(
@@ -72,6 +76,27 @@ public class App : Application
 #if DEBUG
 		this.AttachDevTools();
 #endif
+	}
+
+	/// <summary>Stops the backend while the dispatcher still runs.</summary>
+	/// <remarks>
+	/// On Linux, Avalonia receives D-Bus signals through Tmds.DBus, which hands each signal to the dispatcher with a blocking Send.
+	/// Once the dispatcher has shut down, that Send throws inside an async void method and the runtime aborts the process (#15358).
+	/// </remarks>
+	private void StopBackend()
+	{
+		// The windows are closed: the tray must not show one again or start a second shutdown while the backend stops.
+		if (TrayIcon.GetIcons(this) is { } trayIcons)
+		{
+			foreach (var trayIcon in trayIcons)
+			{
+				trayIcon.IsVisible = false;
+			}
+		}
+
+		DispatcherFrame backendStopped = new();
+		Task.Run(_backendStop!).ContinueWith(_ => Dispatcher.UIThread.Post(() => backendStopped.Continue = false), TaskScheduler.Default);
+		Dispatcher.UIThread.PushFrame(backendStopped);
 	}
 
 	private void InitializeTrayIcons()

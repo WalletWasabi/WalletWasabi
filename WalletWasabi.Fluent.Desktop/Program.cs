@@ -235,7 +235,9 @@ public static class WasabiAppExtensions
 
 						// Make sure that wallet startup set correctly regarding RunOnSystemStartup
 						await StartupHelper.ModifyStartupSettingAsync(uiConfig.RunOnSystemStartup).ConfigureAwait(false);
-					}, startInBg: runGuiInBackground))
+					},
+					backendStop: app.TerminateService.Terminate,
+					startInBg: runGuiInBackground))
 					.UseReactiveUI()
 					.SetupAppBuilder(services.Config.EnableGpu)
 					.AfterSetup(_ =>
