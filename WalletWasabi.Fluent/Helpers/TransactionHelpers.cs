@@ -17,11 +17,11 @@ namespace WalletWasabi.Fluent.Helpers;
 
 public static class TransactionHelpers
 {
-	public static BuildTransactionResult BuildTransaction(Wallet wallet, TransactionInfo transactionInfo, bool tryToSign = true)
+	public static UnsignedTransactionResult BuildTransaction(Wallet wallet, TransactionInfo transactionInfo)
 	{
 		if (transactionInfo.IsPayToMany)
 		{
-			return BuildPayToManyTransaction(wallet, transactionInfo, tryToSign);
+			return BuildPayToManyTransaction(wallet, transactionInfo);
 		}
 
 		if (transactionInfo.IsOptimized)
@@ -30,8 +30,7 @@ public static class TransactionHelpers
 				transactionInfo.Destination,
 				transactionInfo.Recipient,
 				transactionInfo.FeeRate,
-				transactionInfo.ChangelessCoins,
-				tryToSign: tryToSign);
+				transactionInfo.ChangelessCoins);
 		}
 
 		return wallet.BuildTransaction(
@@ -40,21 +39,18 @@ public static class TransactionHelpers
 			transactionInfo.Recipient,
 			transactionInfo.FeeRate,
 			transactionInfo.Coins,
-			transactionInfo.SubtractFee,
-			tryToSign: tryToSign);
+			transactionInfo.SubtractFee);
 	}
 
-	private static BuildTransactionResult BuildPayToManyTransaction(Wallet wallet, TransactionInfo transactionInfo, bool tryToSign)
+	private static UnsignedTransactionResult BuildPayToManyTransaction(Wallet wallet, TransactionInfo transactionInfo)
 	{
 		var intent = BuildPayToManyIntent(transactionInfo);
 
 		return wallet.BuildTransaction(
-			password: wallet.Password,
 			payments: intent,
 			feeStrategy: FeeStrategy.CreateFromFeeRate(transactionInfo.FeeRate),
 			allowUnconfirmed: true,
-			allowedInputs: transactionInfo.Coins.Select(c => c.Outpoint),
-			tryToSign: tryToSign);
+			allowedInputs: transactionInfo.Coins.Select(c => c.Outpoint));
 	}
 
 	public static bool TryBuildTransactionWithoutPrevTx(
@@ -84,7 +80,7 @@ public static class TransactionHelpers
 			}
 
 			var network = keyManager.GetNetwork();
-			var builder = new TransactionFactory(network, keyManager, allCoins, new EmptyTransactionStore(network), password);
+			var builder = new TransactionFactory(network, keyManager, allCoins, new EmptyTransactionStore(network));
 
 			TransactionParameters parameters = new (
 				intent,
@@ -92,7 +88,6 @@ public static class TransactionHelpers
 				AllowUnconfirmed: true,
 				AllowDoubleSpend: false,
 				AllowedInputs: allowedCoins.Select(x => x.Outpoint),
-				TryToSign: false,
 				OverrideFeeOverpaymentProtection: false);
 
 			builder.BuildTransaction(
@@ -161,10 +156,10 @@ public static class TransactionHelpers
 		return new PaymentIntent(requests);
 	}
 
-	public static async Task<bool> ExportTransactionToBinaryAsync(BuildTransactionResult transaction)
+	public static async Task<bool> ExportTransactionToBinaryAsync(UnsignedTransactionResult unsignedTransaction)
 	{
 		var psbtExtension = "psbt";
-		string initialFileName = transaction.Transaction.GetHash().ToString();
+		string initialFileName = unsignedTransaction.Transaction.GetHash().ToString();
 		var file = await FileDialogHelper.SaveFileAsync("Export transaction", new[] { psbtExtension }, initialFileName);
 		if (file is null)
 		{
@@ -180,7 +175,7 @@ public static class TransactionHelpers
 			{
 				filePath = $"{filePath}.{psbtExtension}";
 			}
-			await File.WriteAllBytesAsync(filePath, transaction.Psbt.ToBytes());
+			await File.WriteAllBytesAsync(filePath, unsignedTransaction.Psbt.ToBytes());
 
 			return true;
 		}

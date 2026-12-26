@@ -1,5 +1,4 @@
-using WalletWasabi.Crypto;
-using WalletWasabi.Wallets;
+using WalletWasabi.Wallets.SilentPayment;
 
 namespace WalletWasabi.WabiSabi.Client;
 
@@ -31,30 +30,41 @@ public class KeyChain : IKeyChain
 		Key masterKey = GetMasterKey();
 		BitcoinSecret secret = key.GetBitcoinSecret(_keyManager.GetNetwork(), destination.ScriptPubKey);
 
-		return NBitcoinExtensions.GetOwnershipProof(masterKey, secret, destination.ScriptPubKey, commitmentData);
+		return Extensions.NBitcoinExtensions.GetOwnershipProof(masterKey, secret, destination.ScriptPubKey, commitmentData);
 	}
 
-	public Transaction Sign(Transaction transaction, Coin coin, PrecomputedTransactionData precomputedTransactionData)
+	public PSBT Sign(PSBT psbt)
 	{
-		transaction = transaction.Clone();
-
-		if (transaction.Inputs.Count == 0)
+		if (psbt.Inputs.Count == 0)
 		{
-			throw new ArgumentException("No inputs to sign.", nameof(transaction));
+			throw new InvalidOperationException("No inputs to sign.");
 		}
 
-		var txInput = transaction.Inputs.AsIndexedInputs().FirstOrDefault(input => input.PrevOut == coin.Outpoint)
-			?? throw new InvalidOperationException("Missing input.");
-		Key key = _keyManager.GetSecrets(_password, coin.ScriptPubKey).SingleOrDefault()
-			?? throw new InvalidOperationException($"The signing key for '{coin.ScriptPubKey}' was not found.");
-		BitcoinSecret secret = key.GetBitcoinSecret(_keyManager.GetNetwork(), coin.ScriptPubKey);
+		var masterKey = _keyManager.GetMasterExtKey(_password);
 
-		TransactionBuilder builder = Network.Main.CreateTransactionBuilder();
-		builder.AddKeys(secret);
-		builder.AddCoins(coin);
-		builder.SetSigningOptions(new SigningOptions(TaprootSigHash.All, (TaprootReadyPrecomputedTransactionData)precomputedTransactionData));
-		builder.SignTransactionInPlace(transaction);
+		// Resolve silent payment outputs if present (BIP-375)
+		if (psbt.HasSilentPaymentOutputs())
+		{
+			psbt = psbt.ResolveSilentPaymentOutputs(scriptPubKey =>
+			{
+				if (_keyManager.TryGetKeyForScriptPubKey(scriptPubKey, out var hdPubKey))
+				{
+					return masterKey.Derive(hdPubKey.FullKeyPath).PrivateKey;
+				}
+				return null;
+			});
+		}
 
-		return transaction;
+		// Sign inputs
+		foreach (var input in psbt.Inputs)
+		{
+			if (input.GetTxOut() is { } utxo && _keyManager.TryGetKeyForScriptPubKey(utxo.ScriptPubKey, out var hdPubKey))
+			{
+				var key = masterKey.Derive(hdPubKey.FullKeyPath).PrivateKey;
+				input.Sign(key.GetBitcoinSecret(_keyManager.GetNetwork(), utxo.ScriptPubKey).PrivateKey);
+			}
+		}
+
+		return psbt;
 	}
 }

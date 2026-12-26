@@ -28,7 +28,9 @@ public enum CoinjoinError
 	MiningFeeRateTooHigh,
 	MinInputCountTooLow,
 	CoordinatorLiedAboutInputs,
-	NotEnoughConfirmedUnprivateBalance
+	CoordinatorMisbehavior,
+	NotEnoughConfirmedUnprivateBalance,
+	CoordinatorBanned
 }
 
 public class StatusChangedEventArgs : EventArgs

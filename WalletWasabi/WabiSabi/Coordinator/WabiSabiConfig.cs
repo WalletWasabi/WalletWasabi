@@ -105,8 +105,6 @@ public record WabiSabiConfig
 
 	public bool DelayTransactionSigning { get; init; } = false;
 
-	public bool TrimCoordinatorOutput { get; init; } = false;
-
 	public AnnouncerConfig AnnouncerConfig { get; init; } = new();
 
 	public ImmutableSortedSet<ScriptType> AllowedInputTypes => GetScriptTypes(AllowP2wpkhInputs, AllowP2trInputs, false, false, false);

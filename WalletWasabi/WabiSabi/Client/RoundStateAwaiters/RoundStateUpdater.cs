@@ -1,4 +1,6 @@
 using WalletWasabi.Services;
+using WalletWasabi.WabiSabi.Client.CoinJoin.Client;
+using WalletWasabi.WabiSabi.Client.StatusChangedEvents;
 using WalletWasabi.WabiSabi.Coordinator.PostRequests;
 using WalletWasabi.WabiSabi.Coordinator.Rounds;
 using WalletWasabi.WabiSabi.Models;
@@ -49,13 +51,15 @@ public record RoundsState(
 
 public static class RoundStateUpdater
 {
-	public static MessageHandler<RoundUpdateMessage, RoundsState> Create(IWabiSabiApiRequestHandler arenaRequestHandler) =>
-		(msg, state, cancellationToken) => ProcessMessageAsync(msg, state, arenaRequestHandler, cancellationToken);
+	public static MessageHandler<RoundUpdateMessage, RoundsState> Create(IWabiSabiApiRequestHandler arenaRequestHandler, Uri coordinatorUri, EventBus eventBus) =>
+		(msg, state, cancellationToken) => ProcessMessageAsync(msg, state, arenaRequestHandler, eventBus, coordinatorUri, cancellationToken);
 
 	private static async Task<RoundsState> ProcessMessageAsync(
 		RoundUpdateMessage msg,
 		RoundsState state,
 		IWabiSabiApiRequestHandler arenaRequestHandler,
+		EventBus eventBus,
+		Uri coordinatorUri,
 		CancellationToken cancellationToken)
 	{
 		switch (msg)
@@ -63,7 +67,7 @@ public static class RoundStateUpdater
 			case RoundUpdateMessage.UpdateMessage m:
 				if (state.Awaiters.Count > 0 && DateTime.UtcNow >= state.NextQueryTime)
 				{
-					var (rounds, awaiters) = await UpdateRoundsStateAsync(state, arenaRequestHandler, cancellationToken).ConfigureAwait(false);
+					var (rounds, awaiters) = await UpdateRoundsStateAsync(state, arenaRequestHandler, eventBus, coordinatorUri, cancellationToken).ConfigureAwait(false);
 					state = state with
 					{
 						NextQueryTime = m.CurrentTime + state.QueryInterval,
@@ -86,6 +90,8 @@ public static class RoundStateUpdater
 	private static async Task<(Dictionary<uint256, RoundState> Rounds, ImmutableList<RoundStateAwaiter> Awaiters)> UpdateRoundsStateAsync(
 		RoundsState state,
 		IWabiSabiApiRequestHandler arenaRequestHandler,
+		EventBus eventBus,
+		Uri coordinatorUri,
 		CancellationToken cancellationToken)
 	{
 		var request = new RoundStateRequest(
@@ -108,6 +114,7 @@ public static class RoundStateUpdater
 
 		if (newRoundStates.Any(r => !r.IsRoundIdMatching()))
 		{
+			eventBus.Publish(new CoordinatorMisbehaviorDetected(coordinatorUri));
 			throw new InvalidOperationException(
 				"Coordinator is cheating by creating rounds that do not match the parameters.");
 		}

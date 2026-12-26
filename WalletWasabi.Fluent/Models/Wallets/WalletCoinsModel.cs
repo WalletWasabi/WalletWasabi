@@ -22,7 +22,7 @@ public partial class WalletCoinsModel(Wallet wallet, IWalletModel walletModel, I
 		});
 	}
 
-	public List<CoinModel> GetSpentCoins(BuildTransactionResult? transaction)
+	public List<CoinModel> GetSpentCoins(UnsignedTransactionResult? transaction)
 	{
 		var coins = (transaction?.SpentCoins ?? new List<SmartCoin>()).ToList();
 		return coins.Select(GetCoinModel).ToList();

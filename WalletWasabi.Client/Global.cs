@@ -140,6 +140,7 @@ public class Global
 	private TorManager? _torManager;
 	private readonly IRPCClient? _bitcoinRpcClient;
 	private CoinPrison? _coinPrison;
+	private CoordinatorPrison? _coordinatorPrison;
 	private readonly ConcurrentChain _blockHeaders;
 	private readonly Timer _ticker;
 	private readonly ComposedDisposable _disposables = new();
@@ -277,7 +278,7 @@ public class Global
 		var torEndpoint = Config.UseTor != TorMode.Disabled ? TorSettings.SocksEndpoint : null;
 		IDnsResolver dnsResolver = torEndpoint is not null
 			? new DnsSocksResolver(torEndpoint){ StreamIsolation = true }
-			: DnsResolver.Instance;
+			: NBitcoin.Protocol.DnsResolver.Instance;
 
 		var manager = new P2pConnectionManager(Network, EventBus, dnsResolver, connectionTimeout: TimeSpan.FromSeconds(15), torSocks5: torEndpoint);
 
@@ -653,6 +654,12 @@ public class Global
 			? Config.JsonRpcServerPrefixes.Append("http://127.0.0.1:37129/").ToArray()
 			: Config.JsonRpcServerPrefixes;
 
+		if (Config.JsonRpcServerEnabled && (string.IsNullOrEmpty(Config.JsonRpcUser) || string.IsNullOrEmpty(Config.JsonRpcPassword)))
+		{
+			Logger.LogWarning($"{nameof(JsonRpcServer)} is not started because {nameof(Config.JsonRpcUser)} or {nameof(Config.JsonRpcPassword)} is empty.");
+			return;
+		}
+
 		var jsonRpcServerConfig = new JsonRpcServerConfiguration(Config.JsonRpcServerEnabled, Config.JsonRpcUser, Config.JsonRpcPassword, prefixes, Config.Network);
 		if (jsonRpcServerConfig.IsEnabled)
 		{
@@ -662,7 +669,6 @@ public class Global
 			try
 			{
 				await RpcServer.StartAsync(cancel).ConfigureAwait(false);
-				RpcServer.DisposeUsing(_disposables);
 			}
 			catch (HttpListenerException e)
 			{
@@ -717,6 +723,9 @@ public class Global
 		_coinPrison = CoinPrison.CreateOrLoadFromFile(prisonForCoordinator);
 		_coinPrison.DisposeUsing(_disposables);
 
+		_coordinatorPrison = CoordinatorPrison.CreateOrLoadFromFile(DataDir);
+		_coordinatorPrison.DisposeUsing(_disposables);
+
 		EventBus
 			.Subscribe<WalletLoaded>(e => _coinPrison.UpdateWallet(e.Wallet))
 			.DisposeUsing(_disposables);
@@ -736,15 +745,15 @@ public class Global
 			Service("WabiSabi Rounds Updater",
 				EventDriven(
 					new RoundsState(DateTime.UtcNow, RoundStateProvider.QueryFrequency, new Dictionary<uint256, RoundState>(), []),
-					RoundStateUpdater.Create(wabiSabiStatusProvider))),
+					RoundStateUpdater.Create(wabiSabiStatusProvider, coordinatorUri, EventBus ))),
 			_stoppingCts.Token);
 		roundUpdater.DisposeUsing(_disposables);
 		EventBus.Subscribe<Tick>(_ => roundUpdater.Post(new RoundUpdateMessage.UpdateMessage(DateTime.UtcNow)))
 			.DisposeUsing(_disposables);
 
 		Func<string, WabiSabiHttpApiClient> wabiSabiHttpClientFactory = (identity) => new WabiSabiHttpApiClient(identity, coordinatorHttpClientFactory);
-		var coinJoinConfiguration = new CoinJoinConfiguration(Config.CoordinatorIdentifier, Config.MaxCoinjoinMiningFeeRate, Config.AbsoluteMinInputCount, AllowSoloCoinjoining: false);
-		HostedServices.Register<CoinJoinManager>(() => new CoinJoinManager(WalletManager.GetWalletsAsync, new RoundStateProvider(roundUpdater), wabiSabiHttpClientFactory, coinJoinConfiguration, _coinPrison, CreateInputVerifier(), EventBus), "CoinJoin Manager");
+		var coinJoinConfiguration = new CoinJoinConfiguration(coordinatorUri, Config.CoordinatorIdentifier, Config.MaxCoinjoinMiningFeeRate, Config.AbsoluteMinInputCount, AllowSoloCoinjoining: false);
+		HostedServices.Register<CoinJoinManager>(() => new CoinJoinManager(WalletManager.GetWalletsAsync, new RoundStateProvider(roundUpdater), wabiSabiHttpClientFactory, coinJoinConfiguration, _coinPrison, _coordinatorPrison!, CreateInputVerifier(), EventBus), "CoinJoin Manager");
 	}
 
 	private List<IBroadcaster> CreateBroadcasters(P2pNodeListProvider p2PNodeListProvider, MempoolService mempoolService)

@@ -83,7 +83,7 @@ public class CoinJoinClientTests
 			outputProvider: null!,
 			roundStateProvider,
 			new CoinJoinCoinSelector(consolidationMode: true, anonScoreTarget: int.MaxValue, semiPrivateThreshold: 0).SelectCoinsForRound,
-			new CoinJoinConfiguration(roundParameters.CoordinationIdentifier, 150m, AbsoluteMinInputCount: 21, AllowSoloCoinjoining: false),
+			new CoinJoinConfiguration(new Uri("http://test-coordinator.local"), roundParameters.CoordinationIdentifier, 150m, AbsoluteMinInputCount: 21, AllowSoloCoinjoining: false),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider());
 
@@ -100,9 +100,7 @@ public class CoinJoinClientTests
 
 		var (_, aliceClientsThatSigned) = await signingTask;
 
-		// Assert: With the fix, hasTooFewInputs = true (2 < 21), so mustSignAllInputs = false.
-		// With only 1 alice and mustSignAllInputs = false, the client signs with
-		// RemoveAt(random) which results in 0 signatures being sent.
+		// Assert: hasTooFewInputs = true (2 < 21), so the client refuses to sign.
 		Assert.Empty(aliceClientsThatSigned);
 		Assert.Equal(0, requestHandler.SignatureRequests);
 		Assert.Null(requestHandler.CapturedSignature);
@@ -292,7 +290,7 @@ public class CoinJoinClientTests
 			outputProvider: null!,
 			roundStateProvider,
 			new CoinJoinCoinSelector(consolidationMode: true, anonScoreTarget: int.MaxValue, semiPrivateThreshold: 0).SelectCoinsForRound,
-			new CoinJoinConfiguration("CoinJoinCoordinatorIdentifier", 150m, AbsoluteMinInputCount: 2, AllowSoloCoinjoining: false),
+			new CoinJoinConfiguration(new Uri("http://test-coordinator.local"), "CoinJoinCoordinatorIdentifier", 150m, AbsoluteMinInputCount: 2, AllowSoloCoinjoining: false),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider());
 }

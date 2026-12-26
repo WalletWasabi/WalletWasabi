@@ -8,9 +8,9 @@ namespace WalletWasabi.Fluent.Helpers;
 // TODO: Remove this entire class after SendViewModel is decoupled.
 public static class AuthorizationHelpers
 {
-	public static AuthorizationDialogBase GetAuthorizationDialog(UiContext uiContext, IWalletModel wallet, BuildTransactionResult transaction)
+	public static AuthorizationDialogBase GetAuthorizationDialog(UiContext uiContext, IWalletModel wallet, UnsignedTransactionResult unsignedTransaction)
 	{
-		var transactionAuthorizationInfo = new TransactionAuthorizationInfo(transaction);
+		var transactionAuthorizationInfo = new TransactionAuthorizationInfo(unsignedTransaction);
 		return GetAuthorizationDialog(uiContext, wallet, transactionAuthorizationInfo);
 	}
 

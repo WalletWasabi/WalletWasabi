@@ -1,18 +1,11 @@
 using NBitcoin;
 using WalletWasabi.Blockchain.TransactionBuilding;
-using WalletWasabi.Blockchain.Transactions;
 
 namespace WalletWasabi.Fluent.Models;
 
-public class TransactionAuthorizationInfo
+public class TransactionAuthorizationInfo(UnsignedTransactionResult unsignedTransactionResult)
 {
-	public TransactionAuthorizationInfo(BuildTransactionResult buildTransactionResult)
-	{
-		Psbt = buildTransactionResult.Psbt;
-		Transaction = buildTransactionResult.Transaction;
-	}
-
-	public SmartTransaction Transaction { get; set; }
-
-	public PSBT Psbt { get; }
+	public UnsignedTransactionResult UnsignedResult { get; } = unsignedTransactionResult;
+	public PSBT Psbt => UnsignedResult.Psbt;
+	public SignedTransactionResult? SignedResult { get; set; }
 }
