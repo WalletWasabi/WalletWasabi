@@ -24,7 +24,7 @@ public partial class RecoverWalletViewModel : RoutableViewModel
 
 	public RecoverWalletViewModel(UiContext uiContext, WalletCreationOptions.RecoverWallet options) : base(uiContext)
 	{
-		Suggestions = new Mnemonic(Wordlist.English, WordCount.Twelve).WordList.GetWords();
+		Suggestions = Wordlist.English.GetWords();
 		BirthHeight = CalculateBirthHeight();
 
 		Mnemonics.ToObservableChangeSet().ToCollection()
