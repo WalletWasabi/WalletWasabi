@@ -353,7 +353,7 @@ public static class WabiSabiFactory
 			outputProvider,
 			roundStateProvider,
 			coinSelector.SelectCoinsForRound,
-			new CoinJoinConfiguration("CoinJoinCoordinatorIdentifier", 150.0m, 1, AllowSoloCoinjoining: true),
+			new CoinJoinConfiguration(new Uri("http://test-coordinator.local"), "CoinJoinCoordinatorIdentifier", 150.0m, 1, AllowSoloCoinjoining: true),
 			InputVerifiers.NoVerification(),
 			new LiquidityClueProvider(),
 			TimeSpan.Zero);
