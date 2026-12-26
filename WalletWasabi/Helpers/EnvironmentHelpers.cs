@@ -238,9 +238,11 @@ public static class PlatformInformation
 			osReleaseContent.Contains("ID=tails", StringComparison.OrdinalIgnoreCase) ||
 			osReleaseContent.Contains("NAME=\"Tails\"", StringComparison.OrdinalIgnoreCase));
 
+	// Whonix ships Debian's /etc/os-release, so detect it by the marker files listed at
+	// https://www.whonix.org/wiki/Dev/Project_friendly_applications_best_practices instead.
 	public static bool IsWhonix() =>
-		TryGetLinuxOSRelease(out var osReleaseContent) && (
-			osReleaseContent.Contains("ID=whonix", StringComparison.OrdinalIgnoreCase) ||
-			osReleaseContent.Contains("NAME=\"Whonix\"", StringComparison.OrdinalIgnoreCase) ||
-			osReleaseContent.Contains("ID_LIKE=debian whonix", StringComparison.OrdinalIgnoreCase));
+		RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
+		(File.Exists("/usr/share/whonix/marker") ||
+			File.Exists("/usr/share/anon-ws-base-files/workstation") ||
+			File.Exists("/usr/share/anon-gw-base-files/gateway"));
 }
