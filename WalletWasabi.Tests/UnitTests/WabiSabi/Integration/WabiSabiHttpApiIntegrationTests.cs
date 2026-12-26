@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 using WalletWasabi.BitcoinRpc;
 using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.TransactionOutputs;
+using WalletWasabi.Blockchain.Transactions;
+using WalletWasabi.Models;
 using WalletWasabi.Tests.Helpers;
 using WalletWasabi.Tests.UnitTests.Mocks;
 using WalletWasabi.Tests.UnitTests.Services;
@@ -19,7 +21,6 @@ using WalletWasabi.WabiSabi.Client.RoundStateAwaiters;
 using WalletWasabi.WabiSabi.Coordinator;
 using WalletWasabi.WabiSabi.Coordinator.Models;
 using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Coordinator.Statistics;
 using WalletWasabi.WabiSabi.Models;
 using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 using Xunit;
@@ -174,92 +175,6 @@ public class WabiSabiHttpApiIntegrationTests : IClassFixture<WabiSabiApiApplicat
 		Assert.NotNull(broadcastedTx);
 	}
 
-	[Fact]
-	public async Task FailToRegisterOutputsCoinJoinTestAsync()
-	{
-		long[] amounts = [10_000_000, 20_000_000, 30_000_000];
-		int inputCount = amounts.Length;
-
-		// At the end of the test a coinjoin transaction has to be created and broadcasted.
-		var transactionCompleted = new TaskCompletionSource<Transaction>();
-
-		// Create a key manager and use it to create fake coins.
-		_output.WriteLine("Creating key manager...");
-		KeyManager keyManager = KeyManager.CreateNew(out _, password: "", Network.Main);
-
-		var coins = GenerateSmartCoins(keyManager, amounts, inputCount);
-
-		_output.WriteLine("Coins were created successfully");
-
-		keyManager.AssertLockedInternalKeysIndexedAndPersist(21, false);
-		keyManager.AssertLockedInternalKeysIndexedAndPersist(21, true);
-
-		var keysCandidates = keyManager.GetNextCoinJoinKeys().ToArray();
-		var outputScriptCandidates = keysCandidates
-			.SelectMany(x => new[] {x.PubKey.GetScriptPubKey(ScriptPubKeyType.Segwit), x.PubKey.GetScriptPubKey(ScriptPubKeyType.TaprootBIP86)})
-			.ToImmutableArray();
-
-		await using var coordinatorApp = _apiApplicationFactory.WithWebHostBuilder(builder =>
-			builder
-			.AddMockRpcClient(coins, _ => { })
-			.ConfigureServices(services =>
-			{
-				// Instruct the coordinator DI container to use this scoped
-				// services to build everything (WabiSabi controller, arena, etc)
-				services.AddSingleton(_ => new WabiSabiConfig
-				{
-					MaxInputCountByRound = inputCount,
-					StandardInputRegistrationTimeout = TimeSpan.FromSeconds(20),
-					ConnectionConfirmationTimeout = TimeSpan.FromSeconds(20),
-					OutputRegistrationTimeout = TimeSpan.FromSeconds(20),
-					TransactionSigningTimeout = TimeSpan.FromSeconds(20),
-				});
-
-				// Emulate that all our outputs had been already used in the past.
-				// the server will prevent the registration and fail with a WabiSabiProtocolError.
-				services.AddSingleton(_ => new CoinJoinScriptStore(outputScriptCandidates));
-			}));
-
-		using var httpClient = coordinatorApp.CreateClient();
-
-		// Create the coinjoin client
-		var apiClient = _apiApplicationFactory.CreateWabiSabiHttpApiClient(httpClient);
-
-		// Total test timeout.
-		using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-		cts.Token.Register(() => transactionCompleted.TrySetCanceled(), useSynchronizationContext: false);
-
-		using var roundStateUpdater = RoundStateUpdaterForTesting.Create(apiClient, cts.Token);
-		var roundStateProvider = new RoundStateProvider(roundStateUpdater);
-
-		var coinJoinClient = WabiSabiFactory.CreateTestCoinJoinClient(_=> apiClient, keyManager, roundStateProvider);
-
-		// Run the coinjoin client task.
-		var coinjoinResultTask = coinJoinClient.StartCoinJoinAsync(() => coins, cts.Token);
-
-		// If we see a blame round that means that the original round failed
-		var blameRoundWaiterTask = roundStateProvider.CreateRoundAwaiterAsync(r => r.IsBlame, cts.Token);
-
-		var finishedTask = await Task.WhenAny(coinjoinResultTask, blameRoundWaiterTask);
-		if (finishedTask == coinjoinResultTask)
-		{
-			var coinjoinResult = await coinjoinResultTask;
-			if (coinjoinResult is SuccessfulCoinJoinResult successfulCoinJoinResult)
-			{
-				var scripts = successfulCoinJoinResult.UnsignedCoinJoin.Outputs.Select(x => x.ScriptPubKey);
-				var common = outputScriptCandidates.Intersect(scripts);
-				Assert.Empty(common);
-				throw new Exception("Coinjoin should have never finished successfully.");
-			}
-		}
-		else
-		{
-			// Task.WhenAny does not propagate cancellation or failures from the winning task.
-			// Await it so a timeout fails the test instead of passing without a blame round.
-			await blameRoundWaiterTask;
-		}
-	}
-
 	/// <summary>
 	/// A participant whose signature request fails for one input must still join the blame round with the
 	/// inputs it did sign: the coordinator removes only the unsigned input and whitelists the rest.
@@ -365,6 +280,121 @@ public class WabiSabiHttpApiIntegrationTests : IClassFixture<WabiSabiApiApplicat
 		Assert.Equal(
 			honestInputs.Concat(participant2InputsInTx).Select(x => x.ToString()).Order(),
 			broadcastedTx.Inputs.Select(x => x.PrevOut.ToString()).Order());
+	}
+
+	/// <summary>
+	/// A participant must not sign an input whose coin another transaction spent during the round. The coordinator
+	/// removes that input when signing times out, and everyone else, the participant's other input too, coinjoins in the blame round.
+	/// </summary>
+	[Theory]
+	[InlineData(new long[] { 30_000_000, 40_000_000 }, new long[] { 50_000_000, 60_000_000 }, new long[] { 70_000_000, 80_000_000 })]
+	public async Task CoinJoinWithCoinSpentDuringRoundJoinsBlameRoundTestAsync(long[] satAmounts1, long[] satAmounts2, long[] satAmounts3)
+	{
+		int inputCount = satAmounts1.Length;
+
+		var broadcastedTxTcs = new TaskCompletionSource<Transaction>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+		cts.Token.Register(() => broadcastedTxTcs.TrySetCanceled(), useSynchronizationContext: false);
+
+		KeyManager keyManager1 = KeyManager.CreateNew(out var _, password: "", Network.Main);
+		KeyManager keyManager2 = KeyManager.CreateNew(out var _, password: "", Network.Main);
+		KeyManager keyManager3 = KeyManager.CreateNew(out var _, password: "", Network.Main);
+
+		var participant1Coins = GenerateSmartCoins(keyManager1, satAmounts1, inputCount);
+		var participant2Coins = GenerateSmartCoins(keyManager2, satAmounts2, inputCount);
+		var participant3Coins = GenerateSmartCoins(keyManager3, satAmounts3, inputCount);
+
+		// The second participant pays with one of its registered coins during output registration.
+		var spentCoin = participant2Coins[0];
+		var payment = Transaction.Create(Network.Main);
+		payment.Inputs.Add(spentCoin.Outpoint);
+		payment.Outputs.Add(spentCoin.Amount - Money.Satoshis(1_000), BitcoinFactory.CreateScript());
+		var paymentTransaction = new SmartTransaction(payment, Height.Mempool);
+
+		await using var coordinatorApp = _apiApplicationFactory.WithWebHostBuilder(builder =>
+			builder.AddMockRpcClient(
+				Enumerable.Concat(participant1Coins, participant2Coins).Concat(participant3Coins).ToImmutableList(),
+				rpc =>
+				{
+					rpc.OnGetRawTransactionAsync = (txid, throwIfNotFound) =>
+					{
+						var tx = Transaction.Create(Network.Main);
+						return Task.FromResult(tx);
+					};
+
+					rpc.OnSendRawTransactionAsync = (tx) =>
+					{
+						broadcastedTxTcs.SetResult(tx);
+						return tx.GetHash();
+					};
+				})
+			.ConfigureServices(services =>
+				services.AddSingleton(s => new WabiSabiConfig
+				{
+					AllowP2trInputs = true,
+					AllowP2trOutputs = true,
+					MaxInputCountByRound = 3 * inputCount,
+					TransactionSigningTimeout = TimeSpan.FromSeconds(4 * inputCount),
+				})));
+
+		await Task.Delay(100);
+
+		var apiClient1 = _apiApplicationFactory.CreateWabiSabiHttpApiClient(coordinatorApp.CreateClient());
+		using var roundStateUpdater = RoundStateUpdaterForTesting.Create(apiClient1, cts.Token);
+		var roundStateProvider = new RoundStateProvider(roundStateUpdater);
+
+		using var httpClient = coordinatorApp.CreateClient();
+
+		using var payingHttpClientMock = new MockHttpClient()
+		{
+			BaseAddress = httpClient.BaseAddress,
+			OnSendAsync = req =>
+			{
+				Assert.NotNull(req.RequestUri);
+
+				if (req.RequestUri.ToString().Contains("ready-to-sign"))
+				{
+					spentCoin.SpenderTransaction = paymentTransaction;
+				}
+
+				return httpClient.SendAsync(req, CancellationToken.None);
+			}
+		};
+
+		var apiClient2 = _apiApplicationFactory.CreateWabiSabiHttpApiClient(payingHttpClientMock);
+		var apiClient3 = _apiApplicationFactory.CreateWabiSabiHttpApiClient(coordinatorApp.CreateClient());
+
+		var coinJoinClient1 = WabiSabiFactory.CreateTestCoinJoinClient(_ => apiClient1, keyManager1, roundStateProvider);
+		var coinJoinClient2 = WabiSabiFactory.CreateTestCoinJoinClient(_ => apiClient2, keyManager2, roundStateProvider);
+		var coinJoinClient3 = WabiSabiFactory.CreateTestCoinJoinClient(_ => apiClient3, keyManager3, roundStateProvider);
+
+		var participant1CoinjoinTask = coinJoinClient1.StartCoinJoinAsync(() => participant1Coins, cts.Token);
+		var participant2CoinjoinTask = coinJoinClient2.StartCoinJoinAsync(() => participant2Coins, cts.Token);
+		var participant3CoinjoinTask = coinJoinClient3.StartCoinJoinAsync(() => participant3Coins, cts.Token);
+
+		try
+		{
+			await Task.WhenAll(participant1CoinjoinTask, participant2CoinjoinTask, participant3CoinjoinTask);
+		}
+		catch (InvalidOperationException e) when (e.Message.Contains("No valid output denominations found.")
+		                                         || e.Message.Contains("Not enough coins registered to participate in the coinjoin."))
+		{
+			// See CoinJoinWithBlameRoundTestAsync.
+			return;
+		}
+
+		Assert.IsType<SuccessfulCoinJoinResult>(await participant1CoinjoinTask);
+		var participant2Result = Assert.IsType<SuccessfulCoinJoinResult>(await participant2CoinjoinTask);
+		Assert.IsType<SuccessfulCoinJoinResult>(await participant3CoinjoinTask);
+
+		var broadcastedTx = await broadcastedTxTcs.Task;
+
+		var unspentCoins = participant1Coins.Concat(participant2Coins).Concat(participant3Coins).Where(x => x != spentCoin).ToList();
+		Assert.Equal(
+			unspentCoins.Select(x => x.Coin.Outpoint.ToString()).Order(),
+			broadcastedTx.Inputs.Select(x => x.PrevOut.ToString()).Order());
+		Assert.Equal([participant2Coins[1].Outpoint], participant2Result.Coins.Select(x => x.Outpoint));
 	}
 
 	[Theory]

@@ -1,14 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
 using WalletWasabi.Crypto.Randomness;
-using WalletWasabi.Logging;
 using WalletWasabi.Tor.Control.Exceptions;
-using WalletWasabi.Tor.Control.Messages;
 
 namespace WalletWasabi.Tor.Control;
 
@@ -19,14 +14,14 @@ public partial class TorControlClientFactory(RandomnessProvider random)
 {
 	/// <summary>Client HMAC-SHA256 key for AUTHCHALLENGE.</summary>
 	/// <remarks>Server's HMAC key is <c>Tor safe cookie authentication server-to-controller hash</c></remarks>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">Section 3.24. AUTHCHALLENGE</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">Section 3.24. AUTHCHALLENGE</seealso>
 	private static byte[] ClientHmacKey = "Tor safe cookie authentication controller-to-server hash"u8.ToArray();
 
 	/// <summary>Helps generate nonces for AUTH challenges.</summary>
 	private readonly RandomnessProvider _random = random;
 
 	/// <summary>Connects to Tor Control endpoint and authenticates using safe-cookie mechanism.</summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">See section 3.5</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">See section 3.5</seealso>
 	/// <exception cref="TorControlException">If TCP connection cannot be established OR if authentication fails for some reason.</exception>
 	public async Task<TorControlClient> ConnectAndAuthenticateAsync(EndPoint endPoint, string cookieString, CancellationToken cancellationToken)
 	{
@@ -65,16 +60,16 @@ public partial class TorControlClientFactory(RandomnessProvider random)
 	}
 
 	/// <summary>Authenticates client using SAFE-COOKIE.</summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">See section 3.24 for SAFECOOKIE authentication.</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">See section 3.24 for SAFECOOKIE authentication.</seealso>
 	/// <seealso href="https://github.com/torproject/stem/blob/63a476056017dda5ede35efc4e4f7acfcc1d7d1a/stem/connection.py#L893">Python implementation.</seealso>
 	/// <exception cref="TorControlException">If authentication fails for some reason.</exception>
 	internal async Task<TorControlClient> AuthSafeCookieOrThrowAsync(TorControlClient controlClient, string cookieString, CancellationToken cancellationToken)
 	{
 		Span<byte> nonceBytes = stackalloc byte[32];
 		_random(nonceBytes);
-		string clientNonce = Convert.ToHexString(nonceBytes);
+		var clientNonce = Convert.ToHexString(nonceBytes);
 
-		TorControlReply authChallengeReply = await controlClient.SendCommandAsync($"AUTHCHALLENGE SAFECOOKIE {clientNonce}\r\n", cancellationToken).ConfigureAwait(false);
+		var authChallengeReply = await controlClient.SendCommandAsync($"AUTHCHALLENGE SAFECOOKIE {clientNonce}\r\n", cancellationToken).ConfigureAwait(false);
 
 		if (!authChallengeReply)
 		{
@@ -88,8 +83,8 @@ public partial class TorControlClientFactory(RandomnessProvider random)
 			throw new TorControlException("Invalid number of lines in AUTHCHALLENGE reply.");
 		}
 
-		string reply = authChallengeReply.ResponseLines[0];
-		Match match = AuthChallengeRegex().Match(reply);
+		var reply = authChallengeReply.ResponseLines[0];
+		var match = AuthChallengeRegex().Match(reply);
 
 		if (!match.Success)
 		{
@@ -97,15 +92,15 @@ public partial class TorControlClientFactory(RandomnessProvider random)
 			throw new TorControlException("AUTHCHALLENGE reply cannot be parsed.");
 		}
 
-		string serverNonce = match.Groups[2].Value;
-		string toHash = $"{cookieString}{clientNonce}{serverNonce}";
+		var serverNonce = match.Groups[2].Value;
+		var toHash = $"{cookieString}{clientNonce}{serverNonce}";
 
-		using HMACSHA256 hmacSha256 = new(ClientHmacKey);
-		byte[] serverHash = hmacSha256.ComputeHash(Convert.FromHexString(toHash));
-		string serverHashStr = Convert.ToHexString(serverHash);
+		using var hmacSha256 = new HMACSHA256(ClientHmacKey);
+		var serverHash = hmacSha256.ComputeHash(Convert.FromHexString(toHash));
+		var serverHashStr = Convert.ToHexString(serverHash);
 
 		Logger.LogTrace($"Authenticate using server hash: '{serverHashStr}'.");
-		TorControlReply authenticationReply = await controlClient.SendCommandAsync($"AUTHENTICATE {serverHashStr}\r\n", cancellationToken).ConfigureAwait(false);
+		var authenticationReply = await controlClient.SendCommandAsync($"AUTHENTICATE {serverHashStr}\r\n", cancellationToken).ConfigureAwait(false);
 
 		if (!authenticationReply)
 		{

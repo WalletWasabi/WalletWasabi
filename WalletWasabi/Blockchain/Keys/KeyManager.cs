@@ -467,8 +467,6 @@ public class KeyManager
 			throw new SecurityException("This is a watch-only wallet.");
 		}
 
-		password ??= "";
-
 		var passwordHash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(password));
 
 		if (MasterKeyAndPasswordHash is { MasterKey: var masterKey, PasswordHash: var storedPasswordHash })
@@ -499,6 +497,20 @@ public class KeyManager
 		{
 			throw new SecurityException("Invalid passphrase.", ex);
 		}
+	}
+
+	/// <summary>
+	/// Forgets the master key and passphrase hash cached by <see cref="GetMasterExtKey(string)"/>.
+	/// The next call decrypts the master key from the wallet file again.
+	/// </summary>
+	public void ClearCachedMasterKey()
+	{
+		if (MasterKeyAndPasswordHash is { PasswordHash: var passwordHash })
+		{
+			CryptographicOperations.ZeroMemory(passwordHash);
+		}
+
+		MasterKeyAndPasswordHash = null;
 	}
 
 	private void DeriveTaprootExtPubKey(ExtKey extKey)

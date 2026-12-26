@@ -53,11 +53,11 @@ public partial class PrivacySuggestionsModel
 	/// <remarks>Method supports being called multiple times. In that case the last call cancels the previous one.</remarks>
 	public async IAsyncEnumerable<PrivacyItem> BuildPrivacySuggestionsAsync(
 		TransactionInfo transactionInfo,
-		BuildTransactionResult transactionResult,
+		UnsignedTransactionResult unsignedTransactionResult,
 		bool includeSuggestions,
 		[EnumeratorCancellation] CancellationToken cancellationToken)
 	{
-		var parameters = new Parameters(transactionInfo, transactionResult, includeSuggestions);
+		var parameters = new Parameters(transactionInfo, unsignedTransactionResult, includeSuggestions);
 		var result = new List<PrivacyItem>();
 
 		using CancellationTokenSource singleRunCts = new();
@@ -75,6 +75,7 @@ public partial class PrivacySuggestionsModel
 		using (await _asyncLock.LockAsync(CancellationToken.None))
 		{
 			result.Add(VerifyLabels(parameters));
+			result.Add(VerifyRecipients(parameters));
 			result.Add(VerifyPrivacyLevel(parameters));
 			result.Add(VerifyLargePercentSpent(parameters));
 			result.Add(VerifyUnconfirmedInputs(parameters));
@@ -96,7 +97,7 @@ public partial class PrivacySuggestionsModel
 
 	private IEnumerable<PrivacyItem> VerifyLabels(Parameters parameters)
 	{
-		var warning = GetLabelWarning(parameters.Transaction, parameters.TransactionInfo.Recipient);
+		var warning = GetLabelWarning(parameters.UnsignedTransaction, parameters.TransactionInfo.Recipient);
 
 		if (warning is not null)
 		{
@@ -109,10 +110,10 @@ public partial class PrivacySuggestionsModel
 		}
 	}
 
-	private PrivacyItem? GetLabelWarning(BuildTransactionResult transactionResult, LabelsArray recipient)
+	private PrivacyItem? GetLabelWarning(UnsignedTransactionResult unsignedTransactionResult, LabelsArray recipient)
 	{
 		var pockets = _sendFlow.GetPockets();
-		var spentCoins = transactionResult.SpentCoins;
+		var spentCoins = unsignedTransactionResult.SpentCoins;
 		var nonPrivateSpentCoins = spentCoins.Where(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.NonPrivate).ToList();
 		var usedPockets = pockets.Where(x => x.Coins.Any(coin => nonPrivateSpentCoins.Contains(coin))).ToList();
 
@@ -122,7 +123,7 @@ public partial class PrivacySuggestionsModel
 			return new InterlinksLabelsWarning(new LabelsArray(pocketLabels));
 		}
 
-		var labels = transactionResult.SpentCoins.SelectMany(x => x.GetLabels(_wallet.AnonScoreTarget)).Except(recipient);
+		var labels = unsignedTransactionResult.SpentCoins.SelectMany(x => x.GetLabels(_wallet.AnonScoreTarget)).Except(recipient);
 		var labelsArray = new LabelsArray(labels);
 
 		if (!labelsArray.IsEmpty)
@@ -133,19 +134,29 @@ public partial class PrivacySuggestionsModel
 		return null;
 	}
 
+	private IEnumerable<PrivacyItem> VerifyRecipients(Parameters parameters)
+	{
+		var recipients = parameters.TransactionInfo.AllRecipients.Select(x => x.Label).Distinct(LabelsComparer.Instance).ToArray();
+
+		if (recipients.Length > 1)
+		{
+			yield return new InterlinksRecipientsWarning(LabelsArray.Merge(recipients));
+		}
+	}
+
 	private IEnumerable<PrivacyItem> VerifyPrivacyLevel(Parameters parameters)
 	{
 		var canModifyTransactionAmount = !parameters.TransactionInfo.IsFixedAmount && !parameters.TransactionInfo.IsPayToMany;
 
-		var transactionLabels = parameters.Transaction.SpentCoins.SelectMany(x => x.GetLabels(_wallet.AnonScoreTarget));
+		var transactionLabels = parameters.UnsignedTransaction.SpentCoins.SelectMany(x => x.GetLabels(_wallet.AnonScoreTarget));
 		var onlyKnownByRecipient =
 			parameters.TransactionInfo.Recipient.Equals(new LabelsArray(transactionLabels), StringComparer.OrdinalIgnoreCase);
 
 		var foundNonPrivate = !onlyKnownByRecipient &&
-							  parameters.Transaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.NonPrivate);
+							  parameters.UnsignedTransaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.NonPrivate);
 
 		var foundSemiPrivate =
-			parameters.Transaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.SemiPrivate);
+			parameters.UnsignedTransaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.SemiPrivate);
 
 		if (foundNonPrivate)
 		{
@@ -166,7 +177,7 @@ public partial class PrivacySuggestionsModel
 		var availableCoins = _sendFlow.AvailableCoins;
 
 		ImmutableList<SmartCoin> coinsToExclude = _cjManager?.CoinsInCriticalPhase[_wallet.WalletId] ?? [];
-		bool wasCoinjoiningCoinUsed = parameters.Transaction.SpentCoins.Any(coinsToExclude.Contains);
+		bool wasCoinjoiningCoinUsed = parameters.UnsignedTransaction.SpentCoins.Any(coinsToExclude.Contains);
 
 		// Only exclude coins if the original transaction doesn't use them either.
 		var allPrivateCoin = availableCoins.Where(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.Private).ToArray();
@@ -182,7 +193,7 @@ public partial class PrivacySuggestionsModel
 		allSemiPrivateCoin = wasCoinjoiningCoinUsed ? allSemiPrivateCoin : allSemiPrivateCoin.Except(coinsToExclude).ToArray();
 
 		var exchangeRate = _services.GetExchangeRate();
-		var totalAmount = parameters.Transaction.CalculateDestinationAmount(parameters.TransactionInfo.Destination).ToDecimal(MoneyUnit.BTC);
+		var totalAmount = parameters.UnsignedTransaction.CalculateDestinationAmount(parameters.TransactionInfo.Destination).ToDecimal(MoneyUnit.BTC);
 		FullPrivacySuggestion? fullPrivacySuggestion = null;
 
 		if ((foundNonPrivate || foundSemiPrivate) && allPrivateCoin.Length != 0 &&
@@ -228,12 +239,12 @@ public partial class PrivacySuggestionsModel
 	private IEnumerable<PrivacyItem> VerifyLargePercentSpent(Parameters parameters)
 	{
 		// No need to check this warning if a Red Coin is selected.
-		if(parameters.Transaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.NonPrivate))
+		if(parameters.UnsignedTransaction.SpentCoins.Any(x => x.GetPrivacyLevel(_wallet.AnonScoreTarget) == PrivacyLevel.NonPrivate))
 		{
 			yield break;
 		}
 
-		var spentAmount = parameters.Transaction.SpentCoins.Sum(x => x.Amount);
+		var spentAmount = parameters.UnsignedTransaction.SpentCoins.Sum(x => x.Amount);
 		var walletBalance = _wallet.Coins.TotalAmount().Satoshi;
 
 		if (spentAmount <= LargePortionSpentMinAmount || spentAmount <= walletBalance * LargePortionSpentTolerance)
@@ -247,7 +258,7 @@ public partial class PrivacySuggestionsModel
 
 	private IEnumerable<PrivacyItem> VerifyUnconfirmedInputs(Parameters parameters)
 	{
-		if (parameters.Transaction.SpendsUnconfirmed)
+		if (parameters.UnsignedTransaction.SpendsUnconfirmed)
 		{
 			yield return new UnconfirmedFundsWarning();
 		}
@@ -255,7 +266,7 @@ public partial class PrivacySuggestionsModel
 
 	private IEnumerable<PrivacyItem> VerifyCoinjoiningInputs(Parameters parameters)
 	{
-		if (parameters.Transaction.SpendsCoinjoining)
+		if (parameters.UnsignedTransaction.SpendsCoinjoining)
 		{
 			yield return new CoinjoiningFundsWarning();
 		}
@@ -267,7 +278,7 @@ public partial class PrivacySuggestionsModel
 			.Select(r => r.Destination.GetScriptPubKey())
 			.ToHashSet();
 
-		bool hasChange = parameters.Transaction.InnerWalletOutputs
+		bool hasChange = parameters.UnsignedTransaction.InnerWalletOutputs
 			.Any(x => !destinationScripts.Contains(x.ScriptPubKey));
 
 		if (hasChange)
@@ -276,7 +287,7 @@ public partial class PrivacySuggestionsModel
 
 			if (parameters.IncludeSuggestions && !parameters.TransactionInfo.IsFixedAmount && !parameters.TransactionInfo.IsPayToMany)
 			{
-				var suggestions = await CreateChangeAvoidanceSuggestionsAsync(parameters.TransactionInfo, parameters.Transaction, linkedCts).ConfigureAwait(false);
+				var suggestions = await CreateChangeAvoidanceSuggestionsAsync(parameters.TransactionInfo, parameters.UnsignedTransaction, linkedCts).ConfigureAwait(false);
 				foreach (var suggestion in suggestions)
 				{
 					yield return suggestion;
@@ -285,7 +296,7 @@ public partial class PrivacySuggestionsModel
 		}
 	}
 
-	private async Task<List<ChangeAvoidanceSuggestion>> CreateChangeAvoidanceSuggestionsAsync(TransactionInfo info, BuildTransactionResult transaction, CancellationTokenSource linkedCts)
+	private async Task<List<ChangeAvoidanceSuggestion>> CreateChangeAvoidanceSuggestionsAsync(TransactionInfo info, UnsignedTransactionResult unsignedTransaction, CancellationTokenSource linkedCts)
 	{
 		var result = new List<ChangeAvoidanceSuggestion>();
 
@@ -294,10 +305,10 @@ public partial class PrivacySuggestionsModel
 		var exchangeRate = _services.GetExchangeRate();
 
 		// Only allow to create 2 more inputs with BnB.
-		int maxInputCount = transaction.SpentCoins.Count() + 2;
+		int maxInputCount = unsignedTransaction.SpentCoins.Count() + 2;
 
 		var pockets = _sendFlow.GetPockets();
-		var spentCoins = transaction.SpentCoins;
+		var spentCoins = unsignedTransaction.SpentCoins;
 		var usedPockets = pockets.Where(x => x.Coins.Any(coin => spentCoins.Contains(coin)));
 		ImmutableArray<SmartCoin> coinsToUse = usedPockets.SelectMany(x => x.Coins).ToImmutableArray();
 
@@ -325,7 +336,7 @@ public partial class PrivacySuggestionsModel
 			}
 
 			// If BnB solution has the same amount as the original transaction, only suggest that one and stop searching.
-			if (newSuggestionAmount == transaction.CalculateDestinationAmount(info.Destination))
+			if (newSuggestionAmount == unsignedTransaction.CalculateDestinationAmount(info.Destination))
 			{
 				result.RemoveMany(changeAvoidanceSuggestions);
 				result.Add(suggestion);
@@ -366,7 +377,7 @@ public partial class PrivacySuggestionsModel
 
 		await foreach (IReadOnlyList<SmartCoin> selection in selectionsTask.ConfigureAwait(false))
 		{
-			BuildTransactionResult? transaction = null;
+			UnsignedTransactionResult? transaction = null;
 
 			try
 			{
@@ -374,8 +385,7 @@ public partial class PrivacySuggestionsModel
 					transactionInfo.Destination,
 					transactionInfo.Recipient,
 					transactionInfo.FeeRate,
-					selection,
-					tryToSign: false);
+					selection);
 			}
 			catch (Exception ex)
 			{
@@ -398,7 +408,7 @@ public partial class PrivacySuggestionsModel
 	private bool TryCreateTransaction(
 		TransactionInfo transactionInfo,
 		SmartCoin[] coins,
-		[NotNullWhen(true)] out BuildTransactionResult? txn,
+		[NotNullWhen(true)] out UnsignedTransactionResult? txn,
 		out bool isChangeless)
 	{
 		txn = null;
@@ -413,8 +423,7 @@ public partial class PrivacySuggestionsModel
 				transactionInfo.Recipient,
 				transactionInfo.FeeRate,
 				coins,
-				false,
-				tryToSign: false);
+				false);
 		}
 		catch (Exception)
 		{
@@ -424,8 +433,7 @@ public partial class PrivacySuggestionsModel
 					transactionInfo.Destination,
 					transactionInfo.Recipient,
 					transactionInfo.FeeRate,
-					coins,
-					tryToSign: false);
+					coins);
 
 				isChangeless = true;
 			}
@@ -438,10 +446,10 @@ public partial class PrivacySuggestionsModel
 		return true;
 	}
 
-	private (decimal BtcDifference, FiatAmount FiatDifference) GetDifference(TransactionInfo transactionInfo, BuildTransactionResult transaction, ExchangeRate exchangeRate)
+	private (decimal BtcDifference, FiatAmount FiatDifference) GetDifference(TransactionInfo transactionInfo, UnsignedTransactionResult unsignedTransaction, ExchangeRate exchangeRate)
 	{
 		var originalAmount = transactionInfo.Amount.ToDecimal(MoneyUnit.BTC);
-		var totalAmount = transaction.CalculateDestinationAmount(transactionInfo.Destination);
+		var totalAmount = unsignedTransaction.CalculateDestinationAmount(transactionInfo.Destination);
 		var total = totalAmount.ToDecimal(MoneyUnit.BTC);
 		var btcDifference = total - originalAmount;
 		var fiatTotal = total * exchangeRate.Rate;
@@ -472,5 +480,5 @@ public partial class PrivacySuggestionsModel
 		return $"{btcDifferenceStr} BTC{approxFiatValueStr}";
 	}
 
-	private record Parameters(TransactionInfo TransactionInfo, BuildTransactionResult Transaction, bool IncludeSuggestions);
+	private record Parameters(TransactionInfo TransactionInfo, UnsignedTransactionResult UnsignedTransaction, bool IncludeSuggestions);
 }

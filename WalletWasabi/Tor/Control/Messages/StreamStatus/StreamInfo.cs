@@ -1,14 +1,13 @@
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
-using WalletWasabi.Logging;
 using WalletWasabi.Tor.Control.Exceptions;
 using WalletWasabi.Tor.Control.Utils;
 
 namespace WalletWasabi.Tor.Control.Messages.StreamStatus;
 
-/// <summary>Implemented as specified in <c>4.1.2. Stream status changed</c> spec.</summary>
-/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt"/>
+/// <summary>
+/// Implemented as specified in <c>4.1.2. Stream status changed</c> spec.
+/// </summary>
+/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt"/>
 public record StreamInfo
 {
 	public StreamInfo(string streamID, StreamStatusFlag streamStatus, string circuitID, string targetAddress, int port)
@@ -18,7 +17,7 @@ public record StreamInfo
 		CircuitID = circuitID;
 		TargetAddress = targetAddress;
 		Port = port;
-		IsoFields = Array.Empty<IsoFieldFlag>();
+		IsoFields = [];
 	}
 
 	/// <summary>Unique stream identifier.</summary>
@@ -26,7 +25,7 @@ public record StreamInfo
 	/// Currently, Tor only uses digits, but this may change.
 	/// <para>String matches <c>^[a-zA-Z0-9]{1,16}$</c>.</para>
 	/// </remarks>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">2.4. General-use tokens</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">2.4. General-use tokens</seealso>
 	public string StreamID { get; }
 
 	/// <summary>Status of the Tor stream.</summary>
@@ -95,7 +94,7 @@ public record StreamInfo
 			throw new TorControlReplyParseException($"{nameof(StreamInfo)} should contain 'target' value with a colon (':').");
 		}
 
-		string targetAddress = target[0..targetIndex];
+		var targetAddress = target[0..targetIndex];
 
 		if (!int.TryParse(target[(targetIndex + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int targetPort))
 		{
@@ -107,9 +106,9 @@ public record StreamInfo
 			throw new TorControlReplyParseException($"{nameof(StreamInfo)}: Port value ({targetPort} is out of range.");
 		}
 
-		StreamStatusFlag streamStatus = Tokenizer.ParseEnumValue(circuitStatus, StreamStatusFlag.UNKNOWN);
+		var streamStatus = Tokenizer.ParseEnumValue(circuitStatus, StreamStatusFlag.UNKNOWN);
 
-		string remainder = remainder4;
+		var remainder = remainder4;
 
 		Reason? reason = null;
 		Reason? remoteReason = null;
@@ -121,7 +120,7 @@ public record StreamInfo
 		ClientProtocol? clientProtocol = null;
 		int? nymEpoch = null;
 		int? sessionGroup = null;
-		List<IsoFieldFlag> isoFields = new();
+		var isoFields = new List<IsoFieldFlag>();
 
 		// Optional arguments.
 		while (remainder != "")

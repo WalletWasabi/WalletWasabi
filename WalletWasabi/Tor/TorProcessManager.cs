@@ -9,11 +9,16 @@ using WalletWasabi.Services;
 using WalletWasabi.Tor.Control;
 using WalletWasabi.Tor.Control.Exceptions;
 using WalletWasabi.Tor.Control.Messages;
+using WalletWasabi.Tor.Control.Messages.Events.StatusEvents;
+using WalletWasabi.Tor.Control.Utils;
 
 namespace WalletWasabi.Tor;
 
 public class TorProcessManager(EventBus eventBus)
 {
+	/// <summary>Timeout for Tor bootstrap process to finish in milliseconds.</summary>
+	private const int BootstrapTimeoutMs = 30_000;
+
 	private static readonly byte[] NoAuthHandshakeMsg = [
 		0x05, // Version
 		0x01, // One method
@@ -25,7 +30,7 @@ public class TorProcessManager(EventBus eventBus)
 	/// <param name="arguments">Command line arguments to start Tor OS process with.</param>
 	public virtual Process StartProcess(TorSettings settings, string arguments)
 	{
-		ProcessStartInfo startInfo = new()
+		var startInfo = new ProcessStartInfo()
 		{
 			FileName = settings.TorBinaryFilePath,
 			Arguments = arguments,
@@ -119,14 +124,14 @@ public class TorProcessManager(EventBus eventBus)
 	/// <summary>
 	/// Ensure <paramref name="process"/> is actually running.
 	/// </summary>
-	public virtual async Task<bool> EnsureRunningAsync(Process process, EndPoint socksEndpoint, CancellationToken token)
+	public virtual async Task<bool> EnsureRunningAsync(Process process, EndPoint socksEndpoint, CancellationToken cancellationToken)
 	{
 		int i = 0;
 		while (true)
 		{
 			i++;
 
-			bool isRunning = await IsTorRunningAsync(socksEndpoint, token).ConfigureAwait(false);
+			bool isRunning = await IsTorRunningAsync(socksEndpoint, cancellationToken).ConfigureAwait(false);
 
 			if (isRunning)
 			{
@@ -135,7 +140,6 @@ public class TorProcessManager(EventBus eventBus)
 
 			if (process.HasExited)
 			{
-				Logger.LogError("Tor process failed to start!");
 				return false;
 			}
 
@@ -148,7 +152,7 @@ public class TorProcessManager(EventBus eventBus)
 			}
 
 			// Wait 250 milliseconds between attempts.
-			await Task.Delay(250, token).ConfigureAwait(false);
+			await Task.Delay(250, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -187,8 +191,8 @@ public class TorProcessManager(EventBus eventBus)
 	/// Connects to Tor control using a TCP client or throws <see cref="TorControlException"/>.
 	/// </summary>
 	/// <exception cref="TorControlException">When authentication fails for some reason.</exception>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">This method follows instructions in 3.23. TAKEOWNERSHIP.</seealso>
-	public virtual async Task<TorControlClient> InitTorControlAsync(TorSettings settings, CancellationToken token)
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">This method follows instructions in 3.23. TAKEOWNERSHIP.</seealso>
+	public virtual async Task<TorControlClient> InitTorControlAsync(TorSettings settings, CancellationToken cancellationToken)
 	{
 		// If the cookie file does not exist, we know our Tor starting procedure is corrupted somehow. Best to start from scratch.
 		if (!File.Exists(settings.CookieAuthFilePath))
@@ -200,20 +204,20 @@ public class TorProcessManager(EventBus eventBus)
 		string cookieString = Convert.ToHexString(File.ReadAllBytes(settings.CookieAuthFilePath));
 
 		// Authenticate.
-		TorControlClientFactory factory = new(RandomnessProviders.Secure);
-		TorControlClient client = await factory.ConnectAndAuthenticateAsync(settings.ControlEndpoint, cookieString, token).ConfigureAwait(false);
+		var factory = new TorControlClientFactory(RandomnessProviders.Secure);
+		var client = await factory.ConnectAndAuthenticateAsync(settings.ControlEndpoint, cookieString, cancellationToken).ConfigureAwait(false);
 
 		if (settings.TerminateOnExit)
 		{
 			// This is necessary for the scenario when Tor was started by a previous WW instance with TerminateTorOnExit=false configuration option.
-			TorControlReply takeReply = await client.TakeOwnershipAsync(token).ConfigureAwait(false);
+			TorControlReply takeReply = await client.TakeOwnershipAsync(cancellationToken).ConfigureAwait(false);
 
 			if (!takeReply)
 			{
 				throw new TorControlException($"Failed to take ownership of the Tor instance. Reply: '{takeReply}'.");
 			}
 
-			TorControlReply resetReply = await client.ResetOwningControllerProcessConfAsync(token).ConfigureAwait(false);
+			TorControlReply resetReply = await client.ResetOwningControllerProcessConfAsync(cancellationToken).ConfigureAwait(false);
 
 			if (!resetReply)
 			{
@@ -221,6 +225,70 @@ public class TorProcessManager(EventBus eventBus)
 			}
 		}
 
+		await WaitForBootstrapAsync(client, cancellationToken).ConfigureAwait(false);
+
 		return client;
+	}
+
+	/// <exception cref="TorControlException">When bootstrap does not finish for some reason.</exception>
+	public static async Task WaitForBootstrapAsync(TorControlClient client, CancellationToken cancellationToken)
+	{
+		// Subscribe to Tor's STATUS_CLIENT events to get bootstrapping updates.
+		IReadOnlyList<string> eventNames = ["STATUS_CLIENT"];
+		using var subscription = await client.SubscribeEventsAsync(eventNames, cancellationToken).ConfigureAwait(false);
+
+		// Tor may have finished bootstrapping before we subscribed.
+		var phase = await client.GetBootstrapPhaseAsync(cancellationToken).ConfigureAwait(false);
+		if (phase.IsBootstrapped)
+		{
+			return;
+		}
+
+		// Precaution in case Tor is not bootstrapping at all. It's not really expected to happen.
+		using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeoutCts.CancelAfter(BootstrapTimeoutMs);
+
+		try
+		{
+			await foreach (var @event in subscription.ReadAllAsync(timeoutCts.Token).ConfigureAwait(false))
+			{
+				try
+				{
+					var asyncEvent = AsyncEventParser.Parse(@event);
+
+					if (asyncEvent is BootstrapStatusEvent bootstrapEvent)
+					{
+						if (bootstrapEvent.IsBootstrapped)
+						{
+							return;
+						}
+
+						// Do not flood logs.
+						bool log = bootstrapEvent.Recommendation == "warn" && (bootstrapEvent.Count is null || bootstrapEvent.Count < 3 || bootstrapEvent.Count % 5 == 0);
+
+						if (log)
+						{
+							string reason = $"Reason={bootstrapEvent.Reason ?? "N/A"}";
+							string hostAddress = bootstrapEvent.HostAddr is null ? "" : $", HostAddress={bootstrapEvent.HostAddr}";
+							string count = bootstrapEvent.Count is null ? "" : $", Count={bootstrapEvent.Count}";
+							string msg = $"Bootstrap warning at {bootstrapEvent.Progress}% ({bootstrapEvent.Tag}): {bootstrapEvent.Warning} ({reason}{hostAddress}{count}).";
+							Logger.LogWarning(msg);
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					// Ignore events we cannot parse.
+					Logger.LogTrace($"Failed to parse Tor control event: {@event}.", ex);
+				}
+			}
+
+			throw new TorControlException("Tor control connection closed before Tor bootstrapped.");
+		}
+		catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+		{
+			Logger.LogWarning($"Tor has not bootstrapped in {BootstrapTimeoutMs / 1000.0} seconds. Not waiting any longer.");
+			return;
+		}
 	}
 }

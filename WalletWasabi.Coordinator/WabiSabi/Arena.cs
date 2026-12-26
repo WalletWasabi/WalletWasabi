@@ -1,3 +1,6 @@
+using NBitcoin;
+using NBitcoin.RPC;
+using Nito.AsyncEx;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -5,21 +8,16 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using NBitcoin;
-using NBitcoin.RPC;
-using Nito.AsyncEx;
 using WalletWasabi.Bases;
 using WalletWasabi.BitcoinRpc;
 using WalletWasabi.Crypto.Randomness;
 using WalletWasabi.Extensions;
 using WalletWasabi.FeeRateEstimation;
 using WalletWasabi.Logging;
-using WalletWasabi.WabiSabi.Client.CoinJoin.Client.Decomposer;
 using WalletWasabi.WabiSabi.Coordinator;
 using WalletWasabi.WabiSabi.Coordinator.DoSPrevention;
 using WalletWasabi.WabiSabi.Coordinator.Models;
 using WalletWasabi.WabiSabi.Coordinator.Rounds;
-using WalletWasabi.WabiSabi.Coordinator.Statistics;
 using WalletWasabi.WabiSabi.Models;
 using WalletWasabi.WabiSabi.Models.MultipartyTransaction;
 using static WalletWasabi.Logging.LoggerTools;
@@ -34,14 +32,12 @@ public partial class Arena : PeriodicRunner
 		Prison prison,
 		RoundParametersFactory roundParametersFactory,
 		FeeRateProvider feeRateProvider,
-		CoinJoinScriptStore? coinJoinScriptStore = null,
 		TimeSpan? period = null
 		) : base(period ?? TimeSpan.FromSeconds(2))
 	{
 		_config = config;
 		_rpc = rpc;
 		_prison = prison;
-		_coinJoinScriptStore = coinJoinScriptStore;
 		_roundParametersFactory = roundParametersFactory;
 		_feeRateProvider = feeRateProvider;
 	}
@@ -53,7 +49,6 @@ public partial class Arena : PeriodicRunner
 	private readonly WabiSabiConfig _config;
 	private readonly IRPCClient _rpc;
 	private readonly Prison _prison;
-	private readonly CoinJoinScriptStore? _coinJoinScriptStore;
 	private readonly RoundParametersFactory _roundParametersFactory;
 	private readonly FeeRateProvider _feeRateProvider;
 
@@ -238,7 +233,7 @@ public partial class Arena : PeriodicRunner
 					Logger.LogInfo(FormatLog($"{coinjoin.Outputs.Count()} outputs were added.", round));
 
 					round.CoordinatorScript = GetCoordinatorScriptPreventReuse(round);
-					coinjoin = AddCoordinationFee(round, coinjoin, round.CoordinatorScript, _config.TrimCoordinatorOutput);
+					coinjoin = AddCoordinationFee(round, coinjoin, round.CoordinatorScript);
 
 					round.CoinjoinState = FinalizeTransaction(coinjoin);
 
@@ -315,34 +310,11 @@ public partial class Arena : PeriodicRunner
 					{
 						_config.MakeNextCoordinatorScriptDirty();
 					}
-
-					foreach (var address in coinjoin.Outputs
-						.Select(x => x.ScriptPubKey)
-						.Where(script => _coinJoinScriptStore?.Contains(script) is true))
-					{
-						if (address == round.CoordinatorScript)
-						{
-							Logger.LogError(FormatLog($"Coordinator script pub key reuse detected: {round.CoordinatorScript.ToHex()}", round));
-						}
-						else
-						{
-							Logger.LogError(FormatLog($"Output script pub key reuse detected: {address.ToHex()}", round));
-						}
-					}
-
-					_coinJoinScriptStore?.AddRange(coinjoin.Outputs.Select(x => x.ScriptPubKey));
 				}
 				else if (round.TransactionSigningTimeFrame.HasExpired)
 				{
 					Logger.LogWarning(FormatLog($"Signing phase failed with timed out after {round.TransactionSigningTimeFrame.Duration.TotalSeconds} seconds.", round));
-					if (round.FastSigningPhase)
-					{
-						await FailFastTransactionSigningPhaseAsync(round, cancellationToken).ConfigureAwait(false);
-					}
-					else
-					{
-						await FailTransactionSigningPhaseAsync(round, cancellationToken).ConfigureAwait(false);
-					}
+					await FailTransactionSigningPhaseAsync(round, cancellationToken);
 				}
 			}
 			catch (RPCException ex)
@@ -379,61 +351,37 @@ public partial class Arena : PeriodicRunner
 	private async Task FailTransactionSigningPhaseAsync(Round round, CancellationToken cancellationToken)
 	{
 		var state = round.Assert<SigningState>();
-
 		var unsignedOutpoints = state.UnsignedInputs.Select(c => c.Outpoint).ToHashSet();
-
-		var alicesWhoDidNotSign = round.Alices
+		var offenderAlices = round.Alices
 			.Where(alice => unsignedOutpoints.Contains(alice.Coin.Outpoint))
 			.ToHashSet();
 
-		if (ReasonableOffendersCount(alicesWhoDidNotSign.Count, round.Parameters.MinInputCountByRound))
+		if (ReasonableOffendersCount(offenderAlices.Count, round.Parameters.MinInputCountByRound))
 		{
-			foreach (var alice in alicesWhoDidNotSign)
+			foreach (var alice in offenderAlices)
 			{
-				_prison.FailedToSign(alice.Coin.Outpoint, alice.Coin.Amount, round.Id);
+				// Intentionally lighter penalty for those who also missed ready-to-sign (e.g. hardware wallets).
+				if (round.FastSigningPhase && !alice.ReadyToSign)
+				{
+					_prison.FailedToSignalReadyToSign(alice.Coin.Outpoint, alice.Coin.Amount, round.Id);
+				}
+				else
+				{
+					_prison.FailedToSign(alice.Coin.Outpoint, alice.Coin.Amount, round.Id);
+				}
 			}
 		}
 		else
 		{
-			Logger.LogWarning($"{round.Id}: Tried to ban {alicesWhoDidNotSign.Count} inputs for FailedToConfirm - ban was skipped.");
-			foreach (var alice in alicesWhoDidNotSign)
+			Logger.LogWarning(FormatLog($"Tried to ban {offenderAlices.Count} inputs - ban was skipped.", round));
+			foreach (var alice in offenderAlices)
 			{
 				_prison.CoordinatorStabilitySafetyBan(alice.Coin.Outpoint, round.Id);
 			}
 		}
 
-		var cnt = round.Alices.RemoveAll(alice => unsignedOutpoints.Contains(alice.Coin.Outpoint));
-
-		Logger.LogInfo(FormatLog($"Removed {cnt} alices, because they didn't sign. Remaining: {round.InputCount}", round));
-
-		await EndRoundAndTryCreateBlameRoundAsync(round, cancellationToken).ConfigureAwait(false);
-	}
-
-	private async Task FailFastTransactionSigningPhaseAsync(Round round, CancellationToken cancellationToken)
-	{
-		var alicesToRemove = round.Alices.Where(alice => !alice.ReadyToSign).ToHashSet();
-
-		if (ReasonableOffendersCount(alicesToRemove.Count, round.Parameters.MinInputCountByRound))
-		{
-			foreach (var alice in alicesToRemove)
-			{
-				// Intentionally, do not ban Alices who have not signed, as clients using hardware wallets may not be able to sign in time.
-				_prison.FailedToSignalReadyToSign(alice.Coin.Outpoint, alice.Coin.Amount, round.Id);
-			}
-		}
-		else
-		{
-			Logger.LogWarning(FormatLog($"Tried to ban {alicesToRemove.Count} inputs for FailedToConfirm - ban was skipped.", round));
-			foreach (var alice in alicesToRemove)
-			{
-				_prison.CoordinatorStabilitySafetyBan(alice.Coin.Outpoint, round.Id);
-			}
-		}
-
-		var removedAlices = round.Alices.RemoveAll(alice => alicesToRemove.Contains(alice));
-
-		Logger.LogInfo(FormatLog($"Removed {removedAlices} alices, because they weren't ready. Remaining: {round.InputCount}", round));
-
+		var removed = round.Alices.RemoveAll(offenderAlices.Contains);
+		Logger.LogInfo(FormatLog($"Removed {removed} alices, because they didn't sign. Remaining: {round.InputCount}", round));
 		await EndRoundAndTryCreateBlameRoundAsync(round, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -507,7 +455,7 @@ public partial class Arena : PeriodicRunner
 		}
 	}
 
-	public static ConstructionState AddCoordinationFee(Round round, ConstructionState coinjoin, Script coordinatorScriptPubKey, bool trimCoordinatorOutput = false)
+	public static ConstructionState AddCoordinationFee(Round round, ConstructionState coinjoin, Script coordinatorScriptPubKey)
 	{
 		var sizeToPayFor = coinjoin.EstimatedVsize + coordinatorScriptPubKey.EstimateOutputVsize();
 		var miningFee = round.Parameters.MiningFeeRate.GetFee(sizeToPayFor) + Money.Satoshis(1);
@@ -522,11 +470,7 @@ public partial class Arena : PeriodicRunner
 
 		if (availableCoordinationFee > minEconomicalOutput)
 		{
-			var coordinatorOutputValue = trimCoordinatorOutput
-				? TrimToDenomination(round, availableCoordinationFee, minEconomicalOutput)
-				: availableCoordinationFee;
-
-			var txOut = new TxOut(coordinatorOutputValue, coordinatorScriptPubKey);
+			var txOut = new TxOut(availableCoordinationFee, coordinatorScriptPubKey);
 			if (!txOut.IsDust())
 			{
 				return coinjoin.AddOutputNoMinAmountCheck(txOut)
@@ -536,22 +480,6 @@ public partial class Arena : PeriodicRunner
 
 		Logger.LogWarning(FormatLog($"Available coordination fee wasn't taken, because it was too small: {availableCoordinationFee}.", round));
 		return coinjoin;
-	}
-
-	private static Money TrimToDenomination(Round round, Money coordinatorOutputValue, Money minEconomicalOutput)
-	{
-		var denomination = DenominationBuilder
-			.CreateDenominations(round.Parameters.AllowedOutputAmounts.Min, coordinatorOutputValue)
-			.OrderByDescending(x => x.Satoshi)
-			.FirstOrDefault();
-
-		if (denomination is null || denomination <= minEconomicalOutput)
-		{
-			return coordinatorOutputValue;
-		}
-
-		Logger.LogInfo(FormatLog($"Coordinator output trimmed from {coordinatorOutputValue} to {denomination}, {(coordinatorOutputValue - denomination).Satoshi} satoshis were given up to the miners.", round));
-		return denomination;
 	}
 
 	private Script GetCoordinatorScriptPreventReuse(Round round)

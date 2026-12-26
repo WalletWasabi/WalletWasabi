@@ -69,7 +69,7 @@ public class JsonRpcServer : BackgroundService
 					{
 						using var reader = new StreamReader(request.InputStream);
 						string body = await reader.ReadToEndAsync(stoppingToken).ConfigureAwait(false);
-						Logger.LogTrace($"Received JSON RPC request: {body}");
+						Logger.LogTrace($"Received JSON RPC request ({body.Length} bytes).");
 
 						var path = request.Url?.LocalPath ?? string.Empty;
 						string jsonResponse = string.Empty;
@@ -154,8 +154,9 @@ public class JsonRpcServer : BackgroundService
 		// Single & on purpose: both comparisons always run.
 		return Matches(user, expectedUser) & Matches(password, expectedPassword);
 
+		// An empty expected value never matches: otherwise the well-known "Authorization: Basic Og==" (":") would authenticate.
 		static bool Matches(string? actual, string? expected) =>
-			CryptographicOperations.FixedTimeEquals(
+			!string.IsNullOrEmpty(expected) & CryptographicOperations.FixedTimeEquals(
 				SHA256.HashData(Encoding.UTF8.GetBytes(actual ?? "")),
 				SHA256.HashData(Encoding.UTF8.GetBytes(expected ?? "")));
 	}

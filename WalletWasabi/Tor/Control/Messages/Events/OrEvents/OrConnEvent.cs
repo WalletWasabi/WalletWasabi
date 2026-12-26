@@ -1,10 +1,9 @@
-using WalletWasabi.Logging;
 using WalletWasabi.Tor.Control.Exceptions;
 using WalletWasabi.Tor.Control.Utils;
 
 namespace WalletWasabi.Tor.Control.Messages.Events.OrEvents;
 
-/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">4.1.3. OR Connection status changed</seealso>
+/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">4.1.3. OR Connection status changed</seealso>
 public class OrConnEvent : IAsyncEvent
 {
 	public const string EventName = "ORCONN";
@@ -40,8 +39,8 @@ public class OrConnEvent : IAsyncEvent
 		}
 
 		string target;
-		OrStatus orStatus = OrStatus.UNKNOWN;
-		Reason reason = Reason.UNKNOWN;
+		var orStatus = OrStatus.UNKNOWN;
+		var reason = Reason.UNKNOWN;
 		int? nCircs = null;
 		string? connId = null;
 

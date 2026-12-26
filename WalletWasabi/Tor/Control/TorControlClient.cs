@@ -1,24 +1,23 @@
 using Nito.AsyncEx;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
-using System.Linq;
 using System.Net.Sockets;
-using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading;
 using System.Threading.Channels;
-using System.Threading.Tasks;
-using WalletWasabi.Logging;
 using WalletWasabi.Tor.Control.Exceptions;
 using WalletWasabi.Tor.Control.Messages;
+using WalletWasabi.Tor.Control.Messages.Events.StatusEvents;
 using WalletWasabi.Tor.Control.Utils;
 
 namespace WalletWasabi.Tor.Control;
 
-/// <summary>Client already authenticated to Tor Control.</summary>
+/// <summary>
+/// Client already authenticated to Tor Control.
+/// </summary>
 public class TorControlClient : IAsyncDisposable
 {
+	private const string BootstrapPhasePrefix = "status/bootstrap-phase=";
+
 	private static readonly UnboundedChannelOptions Options = new()
 	{
 		SingleWriter = true
@@ -26,6 +25,9 @@ public class TorControlClient : IAsyncDisposable
 
 	/// <remarks>This helps with graceful stopping of the reader loop.</remarks>
 	private volatile bool _readLastSyncReply;
+
+	/// <remarks>Guarded by <see cref="_asyncChannelsLock"/>.</remarks>
+	private bool _readerStopped;
 
 	public TorControlClient(TcpClient tcpClient) :
 		this(PipeReader.Create(tcpClient.GetStream()), PipeWriter.Create(tcpClient.GetStream()))
@@ -40,7 +42,7 @@ public class TorControlClient : IAsyncDisposable
 		_pipeWriter = pipeWriter;
 
 		_syncChannel = Channel.CreateUnbounded<TorControlReply>(Options);
-		AsyncChannels = new List<Channel<TorControlReply>>();
+		AsyncChannels = [];
 		_readerLoopTask = Task.Run(ReaderLoopAsync);
 	}
 
@@ -57,25 +59,23 @@ public class TorControlClient : IAsyncDisposable
 	/// <summary>Guards <see cref="AsyncChannels"/>.</summary>
 	private readonly Lock _asyncChannelsLock = new();
 
+	/// <summary>Subscribed events. The events can be added but never removed.</summary>
+	/// <remarks>Guarded by <see cref="_messageLock"/>.</remarks>
+	private SortedSet<string> _subscribedEvents = new(StringComparer.Ordinal);
+
 	/// <summary>Channel only for <see cref="StatusCode.AsynchronousEventNotify"/> events.</summary>
 	/// <remarks>
 	/// Guarded by <see cref="_asyncChannelsLock"/>.
 	/// <para>This list should be used only in a copy-on-write way to avoid iterating a modified list.</para>
 	/// </remarks>
-	private List<Channel<TorControlReply>> AsyncChannels { get; set; }
+	private ImmutableList<Channel<TorControlReply>> AsyncChannels { get; set; }
 
 	/// <summary>Lock to when sending a request to Tor control and waiting for a reply.</summary>
 	/// <remarks>Tor control protocol does not provide a foolproof way to recognize that a response belongs to a request.</remarks>
 	private readonly AsyncLock _messageLock = new();
 
-	/// <summary>Key represents an event name and value represents a subscription counter.</summary>
-	private SortedDictionary<string, int> SubscribedEvents { get; } = new();
 
-	/// <summary>Lock to guard all access to <see cref="SubscribedEvents"/>.</summary>
-	/// <remarks><see cref="_messageLock"/> must be locked first if it is needed too.</remarks>
-	private readonly Lock _subscriptionEventsLock = new();
-
-	/// <summary>Number of subscribers that currently listen to Tor's async events using <see cref="ReadEventsAsync"/>.</summary>
+	/// <summary>Number of subscribers that currently listen to Tor's async events.</summary>
 	/// <remarks>Mainly for tests.</remarks>
 	internal int SubscriberCount
 	{
@@ -102,7 +102,7 @@ public class TorControlClient : IAsyncDisposable
 	/// <summary>
 	/// Gets protocol info (for version 1).
 	/// </summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">3.21. PROTOCOLINFO</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">3.21. PROTOCOLINFO</seealso>
 	public async Task<ProtocolInfoReply> GetProtocolInfoAsync(CancellationToken cancellationToken)
 	{
 		// Grammar: "PROTOCOLINFO" *(SP PIVERSION) CRLF
@@ -115,7 +115,7 @@ public class TorControlClient : IAsyncDisposable
 	/// <summary>
 	/// Gets process ID belonging to the main Tor process.
 	/// </summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">3.9. GETINFO</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">3.9. GETINFO</seealso>
 	public async Task<int> GetTorProcessIdAsync(CancellationToken cancellationToken)
 	{
 		TorControlReply reply = await SendCommandAsync("GETINFO process/pid\r\n", cancellationToken).ConfigureAwait(false);
@@ -138,20 +138,36 @@ public class TorControlClient : IAsyncDisposable
 	}
 
 	/// <summary>
-	/// Gets Tor's circuits that are currently available.
+	/// Gets how far Tor has got with bootstrapping; <see cref="BootstrapStatusEvent.IsBootstrapped"/> once it can build circuits.
 	/// </summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">3.9. GETINFO, and 4.1.1. Circuit status changed.</seealso>
-	public async Task<GetInfoCircuitStatusReply> GetCircuitStatusAsync(CancellationToken cancellationToken)
+	/// <exception cref="TorControlReplyParseException"/>
+	public async Task<BootstrapStatusEvent> GetBootstrapPhaseAsync(CancellationToken cancellationToken)
 	{
-		TorControlReply reply = await SendCommandAsync("GETINFO circuit-status\r\n", cancellationToken).ConfigureAwait(false);
+		var reply = await SendCommandAsync("GETINFO status/bootstrap-phase\r\n", cancellationToken).ConfigureAwait(false);
 
-		return GetInfoCircuitStatusReply.FromReply(reply);
+		if (!reply.Success)
+		{
+			throw new TorControlReplyParseException("GETINFO[status/bootstrap-phase]: Expected reply with OK status.");
+		}
+
+		var line = reply.ResponseLines.FirstOrDefault(l => l.StartsWith(BootstrapPhasePrefix, StringComparison.Ordinal)) ??
+			throw new TorControlReplyParseException("GETINFO[status/bootstrap-phase]: Missing status line.");
+
+		// The GETINFO value is a STATUS_CLIENT event without the event name.
+		var statusEvent = StatusEvent.Parse($"{StatusEvent.EventNameStatusClient} {line[BootstrapPhasePrefix.Length..]}");
+
+		if (statusEvent is not BootstrapStatusEvent bootstrapEvent)
+		{
+			throw new TorControlReplyParseException($"GETINFO[status/bootstrap-phase]: Expected BOOTSTRAP action, got '{statusEvent.Action}'.");
+		}
+
+		return bootstrapEvent;
 	}
 
 	/// <summary>
 	/// Instructs Tor to shut down when this control connection is closed.
 	/// </summary>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">See 3.23. TAKEOWNERSHIP.</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">See 3.23. TAKEOWNERSHIP.</seealso>
 	public Task<TorControlReply> TakeOwnershipAsync(CancellationToken cancellationToken)
 		=> SendCommandAsync("TAKEOWNERSHIP\r\n", cancellationToken);
 
@@ -159,7 +175,7 @@ public class TorControlClient : IAsyncDisposable
 	/// Requests controlled shutdown.
 	/// </summary>
 	/// <remarks>If server is a client (OP), exit immediately. If it's a relay (OR), close listeners and exit after <c>ShutdownWaitLength</c> seconds.</remarks>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">See 3.7. SIGNAL.</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">See 3.7. SIGNAL.</seealso>
 	public async Task<TorControlReply> SignalShutdownAsync(CancellationToken cancellationToken)
 	{
 		using IDisposable _ = await _messageLock.LockAsync(cancellationToken).ConfigureAwait(false);
@@ -187,17 +203,12 @@ public class TorControlClient : IAsyncDisposable
 		var reply = await CreateOnionServiceCommandAsync("NEW:ED25519-V3", "", virtualPort, remotePort, cancellationToken).ConfigureAwait(false);
 
 		const string ServiceIdMarker = "ServiceID=";
-		var serviceLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(ServiceIdMarker, StringComparison.Ordinal));
-		if (serviceLine is null)
-		{
+		var serviceLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(ServiceIdMarker, StringComparison.Ordinal)) ??
 			throw new TorControlException("Tor protocol violation.");
-		}
+
 		const string PrivateKeyMarker = "PrivateKey=";
-		var privateKeyLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(PrivateKeyMarker , StringComparison.Ordinal));
-		if (privateKeyLine is null)
-		{
+		var privateKeyLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(PrivateKeyMarker, StringComparison.Ordinal)) ??
 			throw new TorControlException("Tor protocol violation.");
-		}
 
 		var serviceId = serviceLine[ServiceIdMarker.Length..];
 		var privateKey = privateKeyLine[PrivateKeyMarker.Length..];
@@ -214,11 +225,8 @@ public class TorControlClient : IAsyncDisposable
 		var reply = await CreateOnionServiceCommandAsync(key, flags, virtualPort, remotePort, cancellationToken).ConfigureAwait(false);
 
 		const string Marker = "ServiceID=";
-		var serviceLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(Marker, StringComparison.Ordinal));
-		if (serviceLine is null)
-		{
+		var serviceLine = reply.ResponseLines.FirstOrDefault(x => x.StartsWith(Marker, StringComparison.Ordinal)) ??
 			throw new TorControlException("Tor protocol violation.");
-		}
 
 		var serviceId = serviceLine[Marker.Length..];
 		return serviceId;
@@ -246,11 +254,13 @@ public class TorControlClient : IAsyncDisposable
 	/// Causes Tor to stop polling for the existence of a process with its owning controller's PID.
 	/// </summary>
 	/// <remarks>If TAKEOWNERSHIP command is sent, Tor will still exit when the control connection ends.</remarks>
-	/// <seealso href="https://gitweb.torproject.org/torspec.git/tree/control-spec.txt">See 3.2. RESETCONF and 3.23. TAKEOWNERSHIP.</seealso>
+	/// <seealso href="https://github.com/torproject/torspec/blob/main/control-spec.txt">See 3.2. RESETCONF and 3.23. TAKEOWNERSHIP.</seealso>
 	public Task<TorControlReply> ResetOwningControllerProcessConfAsync(CancellationToken cancellationToken)
 		=> SendCommandAsync("RESETCONF __OwningControllerProcess\r\n", cancellationToken);
 
-	/// <summary>Sends a command to Tor.</summary>
+	/// <summary>
+	/// Sends a command to Tor.
+	/// </summary>
 	/// <remarks>This is meant as a low-level API method, if needed for some reason.</remarks>
 	/// <param name="command">A Tor control command which must end with <c>\r\n</c>.</param>
 	public async Task<TorControlReply> SendCommandAsync(string command, CancellationToken cancellationToken)
@@ -268,187 +278,81 @@ public class TorControlClient : IAsyncDisposable
 		await _pipeWriter.WriteAsync(new ReadOnlyMemory<byte>(Encoding.ASCII.GetBytes(command)), linkedCts.Token).ConfigureAwait(false);
 		await _pipeWriter.FlushAsync(linkedCts.Token).ConfigureAwait(false);
 
-		TorControlReply reply = await _syncChannel.Reader.ReadAsync(linkedCts.Token).ConfigureAwait(false);
+		var reply = await _syncChannel.Reader.ReadAsync(linkedCts.Token).ConfigureAwait(false);
 		Logger.LogTrace($"Client: Reply: '{reply}'");
 
 		return reply;
 	}
 
-	/// <summary>Allows the caller to read Tor events using <c>await foreach</c>.</summary>
-	/// <remarks>Processing of replies does not block other readers.</remarks>
-	/// <example>
-	/// <code>
-	/// await foreach (TorControlReply reply in TorControlClient.ReadEventsAsync())
-	/// {
-	///    Console.WriteLine(reply.ToString());
-	/// }
-	/// </code>
-	/// </example>
-	public async IAsyncEnumerable<TorControlReply> ReadEventsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+	/// <returns>Number of subscribed readers.</returns>
+	private int AddAsyncChannel(Channel<TorControlReply> channel)
 	{
-		Channel<TorControlReply> channel = Channel.CreateUnbounded<TorControlReply>(Options);
-		List<Channel<TorControlReply>> newList;
+		lock (_asyncChannelsLock)
+		{
+			AsyncChannels = AsyncChannels.Add(channel);
+
+			if (_readerStopped)
+			{
+				// Nothing will ever be written to this channel, complete the channel right away.
+				channel.Writer.TryComplete();
+			}
+
+			return AsyncChannels.Count;
+		}
+	}
+
+	private void RemoveAsyncChannel(Channel<TorControlReply> channel)
+	{
+		lock (_asyncChannelsLock)
+		{
+			AsyncChannels = AsyncChannels.Remove(channel);
+		}
+	}
+
+	/// <summary>
+	/// Subscribes Tor control events by their names.
+	/// </summary>
+	/// <param name="cancellationToken">
+	/// DANGER: Cancelling after the command was sent makes all later replies off by one. Pass a token only if the client is going to be discarded.
+	/// </param>
+	/// <remarks>If an event stream is already subscribed, no command is sent to Tor control.</remarks>
+	public async Task<Subscription> SubscribeEventsAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
+	{
+		using IDisposable _ = await _messageLock.LockAsync(cancellationToken).ConfigureAwait(false);
+
+		var channel = Channel.CreateUnbounded<TorControlReply>(Options);
+		AddAsyncChannel(channel);
 
 		try
 		{
-			lock (_asyncChannelsLock)
+			var wanted = new SortedSet<string>(_subscribedEvents, StringComparer.Ordinal);
+			bool changed = false;
+
+			foreach (string name in names)
 			{
-				newList = new(AsyncChannels)
+				changed |= wanted.Add(name);
+			}
+
+			if (changed)
+			{
+				var reply = await SendCommandNoLockAsync($"SETEVENTS {string.Join(' ', wanted)}\r\n", cancellationToken).ConfigureAwait(false);
+
+				if (!reply.Success)
 				{
-					channel
-				};
-
-				AsyncChannels = newList;
-			}
-
-			Logger.LogTrace($"ReadEventsAsync: subscribers: {newList.Count}.");
-			await foreach (TorControlReply item in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-			{
-				yield return item;
-			}
-		}
-		finally
-		{
-			Logger.LogTrace("ReadEventsAsync: About to unsubscribe.");
-			lock (_asyncChannelsLock)
-			{
-				newList = new(AsyncChannels);
-				newList.Remove(channel);
-
-				AsyncChannels = newList;
-			}
-		}
-	}
-
-	/// <returns>List of event names like <c>CIRC</c>, <c>STATUS_CLIENT</c>, etc.</returns>
-	public List<string> GetSubscribedEvents()
-	{
-		lock (_subscriptionEventsLock)
-		{
-			// Return a copy to avoid multi-threading issues.
-			return SubscribedEvents.Keys.ToList();
-		}
-	}
-
-	/// <summary>Subscribes Tor control events by their names.</summary>
-	/// <remarks>If an event stream is already subscribed, no command is sent to Tor control.</remarks>
-	/// <param name="cancellationToken">
-	/// Useful when the whole Tor process stops. Otherwise, the internal state of this object may get corrupted.
-	/// </param>
-	public async Task SubscribeEventsAsync(IEnumerable<string> names, CancellationToken cancellationToken)
-	{
-		using IDisposable _ = await _messageLock.LockAsync(cancellationToken).ConfigureAwait(false);
-
-		bool sendCommand = false;
-		string subscribedEventNames;
-
-		lock (_subscriptionEventsLock)
-		{
-			foreach (string eventName in names)
-			{
-				if (SubscribedEvents.TryGetValue(eventName, out int counter))
-				{
-					SubscribedEvents[eventName] = counter + 1;
+					throw new TorControlException("Failed to subscribe events.");
 				}
-				else
-				{
-					sendCommand = true;
-					SubscribedEvents.Add(eventName, 1);
-				}
+
+				// Intentionally after the command succeeded.
+				_subscribedEvents = wanted;
 			}
 
-			// Get all event names that must be subscribed.
-			subscribedEventNames = string.Join(' ', SubscribedEvents.Keys);
+			return new Subscription(this, channel);
 		}
-
-		if (sendCommand)
+		catch
 		{
-			TorControlReply reply = await SendCommandNoLockAsync($"SETEVENTS {subscribedEventNames}\r\n", cancellationToken).ConfigureAwait(false);
-
-			if (!reply.Success)
-			{
-				// This should never happen.
-				throw new TorControlException("Failed to subscribe events.");
-			}
+			RemoveAsyncChannel(channel);
+			throw;
 		}
-	}
-
-	/// <summary>Unsubscribes Tor control events by their names.</summary>
-	/// <remarks>If the event listener counter gets to zero, the event stream is actually truly unsubscribed.</remarks>
-	/// <param name="cancellationToken">
-	/// Useful when the whole application stops. Otherwise, the internal state of this object may get corrupted.
-	/// </param>
-	public async Task UnsubscribeEventsAsync(string[] names, CancellationToken cancellationToken)
-	{
-		using IDisposable _ = await _messageLock.LockAsync(cancellationToken).ConfigureAwait(false);
-
-		bool sendCommand = false;
-		string subscribedEventNames;
-
-		lock (_subscriptionEventsLock)
-		{
-			foreach (string eventName in names)
-			{
-				if (SubscribedEvents.TryGetValue(eventName, out int counter))
-				{
-					counter--;
-
-					if (counter > 0)
-					{
-						SubscribedEvents[eventName] = counter;
-					}
-					else
-					{
-						SubscribedEvents.Remove(eventName);
-						sendCommand = true;
-					}
-				}
-			}
-
-			// Get all event names that remained.
-			subscribedEventNames = string.Join(' ', SubscribedEvents.Keys);
-		}
-
-		if (sendCommand)
-		{
-			string command = subscribedEventNames == "" ? "SETEVENTS\r\n" : $"SETEVENTS {subscribedEventNames}\r\n";
-			TorControlReply reply = await SendCommandNoLockAsync(command, cancellationToken).ConfigureAwait(false);
-
-			if (!reply.Success)
-			{
-				// This should never happen.
-				throw new TorControlException("Failed to unsubscribe events.");
-			}
-		}
-	}
-
-	/// <summary>Unsubscribes all Tor control events.</summary>
-	public async Task<bool> UnsubscribeAllEventsAsync()
-	{
-		// Sanity timeout.
-		using CancellationTokenSource cts = new(TimeSpan.FromSeconds(10));
-		using IDisposable _ = await _messageLock.LockAsync(cts.Token).ConfigureAwait(false);
-
-		int count;
-
-		lock (_subscriptionEventsLock)
-		{
-			count = SubscribedEvents.Keys.Count;
-			SubscribedEvents.Clear();
-		}
-
-		if (count > 0)
-		{
-			TorControlReply reply = await SendCommandNoLockAsync($"SETEVENTS\r\n", cts.Token).ConfigureAwait(false);
-
-			if (!reply.Success)
-			{
-				// This should never happen.
-				return false;
-			}
-		}
-
-		return true;
 	}
 
 	/// <summary>
@@ -466,7 +370,7 @@ public class TorControlClient : IAsyncDisposable
 
 				if (reply.StatusCode == StatusCode.AsynchronousEventNotify)
 				{
-					List<Channel<TorControlReply>> list;
+					ImmutableList<Channel<TorControlReply>> list;
 
 					lock (_asyncChannelsLock)
 					{
@@ -474,9 +378,9 @@ public class TorControlClient : IAsyncDisposable
 					}
 
 					// Notify every "subscriber" who reads all Tor events.
-					foreach (Channel<TorControlReply> channel in list)
+					foreach (var channel in list)
 					{
-						await channel.Writer.WriteAsync(reply, _readerCts.Token).ConfigureAwait(false);
+						channel.Writer.TryWrite(reply);
 					}
 				}
 				else
@@ -517,26 +421,24 @@ public class TorControlClient : IAsyncDisposable
 		finally
 		{
 			_syncChannel.Writer.Complete(exception);
+
+			ImmutableList<Channel<TorControlReply>> subscribers;
+
+			lock (_asyncChannelsLock)
+			{
+				_readerStopped = true;
+				subscribers = AsyncChannels;
+			}
+
+			foreach (var subscriber in subscribers)
+			{
+				subscriber.Writer.TryComplete();
+			}
 		}
 	}
 
 	public async ValueTask DisposeAsync()
 	{
-		try
-		{
-			bool isOk = await UnsubscribeAllEventsAsync().ConfigureAwait(false);
-
-			if (!isOk)
-			{
-				Logger.LogWarning("Failed to unsubscribe all Tor control events.");
-			}
-		}
-		catch (Exception e)
-		{
-			Logger.LogDebug("Tor process might have terminated, so we cannot unsubscribe Tor events.");
-			Logger.LogTrace(e);
-		}
-
 		// Stop reader loop.
 		_readerCts.Cancel();
 
@@ -553,5 +455,42 @@ public class TorControlClient : IAsyncDisposable
 
 		_readerCts.Dispose();
 		_tcpClient?.Dispose();
+	}
+
+	/// <summary>
+	/// Active subscription to Tor control events.
+	/// </summary>
+	/// <remarks>
+	/// The channel receives *all* asynchronous events, not only those whose names were subscribed.
+	/// <para>Disposing does NOT unsubscribe from Tor events.</para>
+	/// </remarks>
+	public sealed class Subscription : IDisposable
+	{
+		private readonly TorControlClient _client;
+		private readonly Channel<TorControlReply> _channel;
+		private int _disposed;
+
+		internal Subscription(TorControlClient client, Channel<TorControlReply> channel)
+		{
+			_client = client;
+			_channel = channel;
+		}
+
+		/// <summary>
+		/// Reads *all* events (not just subscribed ones!) until the subscription is disposed or the Tor control connection is closed.
+		/// </summary>
+		public IAsyncEnumerable<TorControlReply> ReadAllAsync(CancellationToken cancellationToken)
+			=> _channel.Reader.ReadAllAsync(cancellationToken);
+
+		public void Dispose()
+		{
+			if (Interlocked.Exchange(ref _disposed, 1) != 0)
+			{
+				return;
+			}
+
+			_client.RemoveAsyncChannel(_channel);
+			_channel.Writer.TryComplete();
+		}
 	}
 }
