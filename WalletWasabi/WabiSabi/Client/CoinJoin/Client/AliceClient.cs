@@ -202,4 +202,6 @@ public class AliceClient
 	}
 
 	public Money EffectiveValue => SmartCoin.EffectiveValue(_feeRate);
+
+	public BobClient CreateBobClient() => new(RoundId, _arenaClient);
 }

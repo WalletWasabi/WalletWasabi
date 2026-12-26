@@ -20,7 +20,7 @@ public partial class WalletVerifyRecoveryWordsViewModel : RoutableViewModel
 
 	public WalletVerifyRecoveryWordsViewModel(UiContext uiContext, IWalletModel wallet) : base(uiContext)
 	{
-		_suggestions = new Mnemonic(Wordlist.English, WordCount.Twelve).WordList.GetWords();
+		_suggestions = Wordlist.English.GetWords();
 
 		Mnemonics.ToObservableChangeSet().ToCollection()
 			.Select(x => x.Count is 12 or 15 or 18 or 21 or 24 ? new Mnemonic(GetTagsAsConcatString().ToLowerInvariant()) : default)

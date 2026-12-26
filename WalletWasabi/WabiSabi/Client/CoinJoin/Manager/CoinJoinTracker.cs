@@ -42,7 +42,8 @@ public class CoinJoinTracker : IDisposable
 	public bool IsCompleted => CoinJoinTask.IsCompleted;
 	public bool InCriticalCoinJoinState { get; private set; }
 	public bool IsStopped { get; set; }
-	public List<CoinBanned> BannedCoins { get; private set; } = new();
+	public List<CoinBanned> BannedCoins { get; } = new();
+	public CoordinatorBanned? CoordinatorMisbehavior { get; private set; }
 
 	public void Stop()
 	{
@@ -70,6 +71,9 @@ public class CoinJoinTracker : IDisposable
 				// This captures the txId immediately so we can reconcile later if the round
 				// outcome is unknown.
 				Wallet.BatchedPayments.MovePaymentsToSigned(transactionSigned.TransactionId, transactionSigned.Inputs);
+
+				// The signatures of our Taproot inputs cannot be verified in a coinjoin, so tell the processor to expect it.
+				Wallet.TransactionProcessor.AddSignedByUs(transactionSigned.TransactionId);
 				break;
 
 			case RoundEnded roundEnded:
@@ -84,6 +88,10 @@ public class CoinJoinTracker : IDisposable
 
 			case CoinBanned coinBanned:
 				BannedCoins.Add(coinBanned);
+				break;
+
+			case CoordinatorBanned coordinatorBanned:
+				CoordinatorMisbehavior = coordinatorBanned;
 				break;
 		}
 
