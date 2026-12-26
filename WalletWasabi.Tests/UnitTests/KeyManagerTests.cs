@@ -1,6 +1,7 @@
 using NBitcoin;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using WalletWasabi.Blockchain.Analysis.Clustering;
 using WalletWasabi.Blockchain.BlockFilters;
 using WalletWasabi.Blockchain.Keys;
@@ -179,6 +180,26 @@ public class KeyManagerTests
 		Assert.Equal(manager.TaprootExtPubKey, sameManager.TaprootExtPubKey);
 		Assert.Equal(manager.SilentPaymentScanExtPubKey, sameManager.SilentPaymentScanExtPubKey);
 		Assert.Equal(manager.SilentPaymentSpendExtPubKey, sameManager.SilentPaymentSpendExtPubKey);
+
+		DeleteFileAndDirectoryIfExists(filePath);
+	}
+
+	[Fact]
+	public void CanSerializeMaxWastedDust()
+	{
+		var filePath = "wallet-max-wasted-dust.json";
+		var manager = KeyManager.CreateNew(out _, "", Network.Main, filePath);
+		Assert.Equal(Money.Satoshis(5_000), manager.MaxWastedDust);
+
+		manager.MaxWastedDust = Money.Satoshis(300);
+		manager.ToFile();
+		Assert.Equal(Money.Satoshis(300), KeyManager.FromFile(filePath).MaxWastedDust);
+
+		// Wallet files created by older versions don't have the setting.
+		var walletFile = JsonNode.Parse(File.ReadAllText(filePath))!.AsObject();
+		walletFile.Remove("MaxWastedDust");
+		File.WriteAllText(filePath, walletFile.ToJsonString());
+		Assert.Equal(Money.Satoshis(5_000), KeyManager.FromFile(filePath).MaxWastedDust);
 
 		DeleteFileAndDirectoryIfExists(filePath);
 	}

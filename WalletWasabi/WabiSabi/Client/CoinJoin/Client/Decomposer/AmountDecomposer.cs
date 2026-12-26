@@ -7,9 +7,10 @@ public class AmountDecomposer
 	/// <param name="feeRate">Bitcoin network fee rate the coinjoin is targeting.</param>
 	/// <param name="minAllowedOutputAmount">Min output amount that's allowed to be registered.</param>
 	/// <param name="maxAllowedOutputAmount">Max output amount that's allowed to be registered.</param>
+	/// <param name="maxWastedDust">Max amount that can be given up because it is too small to become an output.</param>
 	/// <param name="availableVsize">Available virtual size for outputs.</param>
 	/// <param name="random">Allows testing by setting a seed value for the random number generator.</param>
-	public AmountDecomposer(FeeRate feeRate, Money minAllowedOutputAmount, Money maxAllowedOutputAmount, int availableVsize, IEnumerable<ScriptType> allowedOutputTypes, RandomnessProvider random)
+	public AmountDecomposer(FeeRate feeRate, Money minAllowedOutputAmount, Money maxAllowedOutputAmount, Money maxWastedDust, int availableVsize, IEnumerable<ScriptType> allowedOutputTypes, RandomnessProvider random)
 	{
 		FeeRate = feeRate;
 
@@ -17,6 +18,7 @@ public class AmountDecomposer
 		AllowedOutputTypes = allowedOutputTypes;
 		MinAllowedOutputAmount = minAllowedOutputAmount;
 		MaxAllowedOutputAmount = maxAllowedOutputAmount;
+		MaxWastedDust = maxWastedDust;
 		_random = random;
 
 		// Create many standard denominations.
@@ -33,6 +35,7 @@ public class AmountDecomposer
 	public IEnumerable<ScriptType> AllowedOutputTypes { get; }
 	public Money MinAllowedOutputAmount { get; }
 	public Money MaxAllowedOutputAmount { get; }
+	public Money MaxWastedDust { get; }
 
 	public IReadOnlyList<Output> Denominations { get; }
 	public ScriptType ChangeScriptType { get; }
@@ -113,7 +116,7 @@ public class AmountDecomposer
 		}
 
 		var denomHashSet = denoms.ToHashSet();
-		var preCandidates = setCandidates.Select(x => x.Value).ToArray();
+		var preCandidates = setCandidates.Values.Select(x => LimitWastedDust(x.Decomposition, x.Cost, myInputSum)).ToArray();
 
 		// If there are changeless candidates, don't even consider ones with change.
 		var changelessCandidates = preCandidates.Where(x => x.Decomposition.All(y => denomHashSet.Contains(y))).ToArray();
@@ -176,6 +179,22 @@ public class AmountDecomposer
 			throw new InvalidOperationException("The decomposer created more outputs than it can. Aborting.");
 		}
 		return finalCandidate;
+	}
+
+	/// <summary>
+	/// When a decomposition wastes more than allowed, its last output takes the leftover and becomes the change.
+	/// </summary>
+	private (IEnumerable<Output> Decomposition, Money Cost) LimitWastedDust(IEnumerable<Output> decomposition, Money cost, Money myInputSum)
+	{
+		var wastedDust = myInputSum - decomposition.Sum(x => x.EffectiveCost);
+		if (wastedDust <= MaxWastedDust)
+		{
+			return (decomposition, cost);
+		}
+
+		var lastOutput = decomposition.Last();
+		var change = Output.FromAmount(lastOutput.EffectiveCost + wastedDust, lastOutput.ScriptType, FeeRate);
+		return ([.. decomposition.SkipLast(1), change], cost - wastedDust);
 	}
 
 	private static Money FindChange(IEnumerable<Output> decomposition, HashSet<Output> denomHashSet)
