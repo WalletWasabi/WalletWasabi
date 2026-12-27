@@ -112,8 +112,9 @@ public class BlockHeaderSyncBehavior(
 			eventBus.Publish(new BlockHeadersTipChanged((uint)cursor.Height));
 		}
 
+		// After a full batch the peer has more headers, and a chain that is only the checkpoint says nothing about the network tip.
 		var tipHeight = (uint)blockHeaderChain.Tip.Height;
-		if (tipHeight > filterHeaderChain.ServerTipHeight)
+		if (headers.Headers.Count < MaxHeadersPerMessage && blockHeaderChain.Tip.Previous is not null && tipHeight > filterHeaderChain.ServerTipHeight)
 		{
 			filterHeaderChain.SetServerTipHeight(tipHeight);
 			eventBus.Publish(new NetworkTipHeightChanged(tipHeight));

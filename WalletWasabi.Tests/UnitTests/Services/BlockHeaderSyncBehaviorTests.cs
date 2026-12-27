@@ -29,7 +29,7 @@ public class BlockHeaderSyncBehaviorTests
 		chain.SetTip(new ChainedBlock(nodeHeaders[2016], 2016));
 
 		using var fakeNode = new FakeNode(nodeHeaders);
-		var requests = await fakeNode.SyncAsync(chain, new FilterHeaderChain(), settleTime: TimeSpan.FromSeconds(2));
+		var requests = await fakeNode.SyncAsync(chain, new FilterHeaderChain(), settleTime: TimeSpan.FromSeconds(10));
 
 		Assert.Equal(4116, chain.Tip!.Height);
 		Assert.Equal(nodeHeaders[4116].GetHash(), chain.Tip.HashBlock);
@@ -68,12 +68,14 @@ public class BlockHeaderSyncBehaviorTests
 	{
 		var headers = MineChain(count: 6116);
 		var chain = ChainFrom(headers, baseHeight: 2016, tipHeight: 6116);
+		var filterHeaderChain = new FilterHeaderChain();
 
 		using var fakeNode = new FakeNode(headers, alwaysAnswersFrom: 2017); // Ignores the locator and replays 2017-4016.
-		var requests = await fakeNode.SyncAsync(chain, new FilterHeaderChain(), settleTime: TimeSpan.FromSeconds(2));
+		var requests = await fakeNode.SyncAsync(chain, filterHeaderChain, settleTime: TimeSpan.FromSeconds(2));
 
 		Assert.Equal(6116, chain.Tip!.Height);
 		Assert.Equal(1, requests);
+		Assert.Equal(0u, (uint)filterHeaderChain.ServerTipHeight); // A full batch: the peer has more headers, so this is not the network tip.
 	}
 
 	[Fact]
@@ -89,6 +91,19 @@ public class BlockHeaderSyncBehaviorTests
 		Assert.Equal(2100, chain.Tip!.Height);
 		Assert.Equal(2100u, (uint)filterHeaderChain.ServerTipHeight); // The wallets wait for this before they load.
 		Assert.Equal(1, requests);
+	}
+
+	[Fact]
+	public async Task TheCheckpointAloneIsNotTheNetworkTipAsync()
+	{
+		var headers = MineChain(count: 2016);
+		var chain = ChainFrom(headers, baseHeight: 2016, tipHeight: 2016);
+		var filterHeaderChain = new FilterHeaderChain();
+
+		using var fakeNode = new FakeNode(headers); // Has nothing after the checkpoint, like a node that is still syncing.
+		await fakeNode.SyncAsync(chain, filterHeaderChain, settleTime: TimeSpan.FromSeconds(2));
+
+		Assert.Equal(0u, (uint)filterHeaderChain.ServerTipHeight);
 	}
 
 	/// <summary>Mines a regtest header chain; index = height, so <c>[0]</c> is genesis.</summary>

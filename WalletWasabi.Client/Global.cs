@@ -181,7 +181,7 @@ public class Global
 			fileSystemBlockRepository);
 	}
 
-	private string BlockHeadersFilePath => Path.Combine(GetBitcoinP2PNetworkDirectory(), $"BlockHeaders{Network}.dat");
+	private string BlockHeadersFilePath => Path.Combine(GetBitcoinP2PNetworkDirectory(), $"BlockHeaderChain{Network}.dat");
 
 	/// <summary>Starts the block header chain at the checkpoint below the oldest stored filter, or continues the saved chain.</summary>
 	private void SeedBlockHeaderChain()
@@ -207,8 +207,11 @@ public class Global
 
 		if (!loaded)
 		{
+			// Older versions keep the headers from genesis in this file. They misread the new format, so it has another name.
+			var oldFormatFilePath = Path.Combine(GetBitcoinP2PNetworkDirectory(), $"BlockHeaders{Network}.dat");
+
 			// Also the leftovers of an interrupted write, which SafeFile would otherwise keep around.
-			foreach (var path in new[] { BlockHeadersFilePath, $"{BlockHeadersFilePath}.old", $"{BlockHeadersFilePath}.new" })
+			foreach (var path in new[] { BlockHeadersFilePath, oldFormatFilePath }.SelectMany(x => new[] { x, $"{x}.old", $"{x}.new" }))
 			{
 				if (File.Exists(path))
 				{
