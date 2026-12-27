@@ -174,7 +174,7 @@ public partial class WalletLoadWorkflow
 			ChainTip: chainTip,
 			Peers: new SyncProgressCardModel(0, (uint)_services.GetPeerCount(), TargetPeers),
 
-			// Block headers are synced for the whole chain, not only for the range the wallet is scanned in.
+			// The block header chain starts at a checkpoint below the range the wallet is scanned in.
 			BlockHeaders: new SyncProgressCardModel(0, _blockHeadersTip, chainTip),
 
 			FilterHeaders: new SyncProgressCardModel(_walletStartHeight, _filterHeadersTip, chainTip),
