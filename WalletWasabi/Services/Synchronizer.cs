@@ -23,7 +23,7 @@ public delegate Task<FilterFetchingResult> FilterProvider(uint fromHeight, uint2
 
 public static class FilterProviders
 {
-	public static readonly TimeSpan WaitForBlockHeadersToCatchUp = TimeSpan.FromSeconds(15);
+	public static readonly TimeSpan WaitForBlockHeadersToCatchUp = TimeSpan.FromSeconds(1);
 	private const int MaxFiltersPerBitcoinRpcRequest = 100;
 
 	private static readonly FiltersResponse.AlreadyOnBestBlock AlreadyOnBestBlock = new();
@@ -191,7 +191,7 @@ public static class FilterProviders
 				return FilterFetchingResult.Fail(TimeSpan.FromSeconds(1));
 			}
 
-			// Block headers are synchronized from scratch. Filter headers are synchronized from an appropriate checkpoint.
+			// The block header chain can start below the stored filters, so it has to catch up with them first.
 			if (blockHeadersChain.Height < filterHeadersChain.TipHeight)
 			{
 				Logger.LogTrace($"Block headers chain is not synchronized yet ({blockHeadersChain.Height} < {filterHeadersChain.TipHeight}). Retrying in {WaitForBlockHeadersToCatchUp.TotalSeconds} seconds.");
