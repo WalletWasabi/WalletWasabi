@@ -182,12 +182,13 @@ public class AmountDecomposer
 	}
 
 	/// <summary>
-	/// When a decomposition wastes more than allowed, its last output takes the leftover and becomes the change.
+	/// When a decomposition wastes more than allowed, its last output takes the leftover and becomes the change,
+	/// except if that would exceed the maximum output amount.
 	/// </summary>
 	private (IEnumerable<Output> Decomposition, Money Cost) LimitWastedDust(IEnumerable<Output> decomposition, Money cost, Money myInputSum)
 	{
 		var wastedDust = myInputSum - decomposition.Sum(x => x.EffectiveCost);
-		if (wastedDust <= MaxWastedDust)
+		if (wastedDust <= MaxWastedDust || decomposition.Last().Amount + wastedDust > MaxAllowedOutputAmount)
 		{
 			return (decomposition, cost);
 		}
