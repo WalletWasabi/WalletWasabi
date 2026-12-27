@@ -73,7 +73,7 @@ public class CoinJoinTrackerFactory
 		{
 			// Outputs go to the output wallet, but payments are always those of the wallet whose coins are mixed, because that is the wallet whose
 			// payments the coin selector looks at and whose payments are marked as signed and finished.
-			return new PaymentAwareOutputProvider(outputWallet.DestinationProvider, wallet.BatchedPayments, RandomnessProviders.Secure);
+			return new PaymentAwareOutputProvider(outputWallet.DestinationProvider, wallet.BatchedPayments, () => wallet.MaxWastedDust, RandomnessProviders.Secure);
 		}
 	}
 }

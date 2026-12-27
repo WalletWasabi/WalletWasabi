@@ -30,6 +30,7 @@ public class KeyManager
 	public const int AbsoluteMinGapLimit = 21;
 	public const int MaxGapLimit = 10_000;
 	public static readonly Money DefaultPlebStopThreshold = Money.Coins(0.005m);
+	public static readonly Money DefaultMaxWastedDust = Money.Satoshis(5_000);
 
 	internal KeyManager(
 		BitcoinEncryptedSecretNoEC? encryptedSecret,
@@ -158,6 +159,11 @@ public class KeyManager
 	/// Won't coinjoin automatically if the confirmed wallet balance is below this.
 	/// </summary>
 	public Money PlebStopThreshold { get; set; } = DefaultPlebStopThreshold;
+
+	/// <summary>
+	/// The most that a coinjoin round can waste because it is too small to become an output.
+	/// </summary>
+	public Money MaxWastedDust { get; set; } = DefaultMaxWastedDust;
 
 	public string? Icon { get; private set; }
 
@@ -771,6 +777,7 @@ public class KeyManager
 			("PreferPsbtWorkflow", Encode.Bool(keyManager.PreferPsbtWorkflow)),
 			("AutoCoinJoin", Encode.Bool(keyManager.AutoCoinJoin)),
 			("PlebStopThreshold", Encode.MoneyBitcoins(keyManager.PlebStopThreshold)),
+			("MaxWastedDust", Encode.MoneyBitcoins(keyManager.MaxWastedDust)),
 			("Icon", Encode.Optional(keyManager.Icon, Encode.String)),
 			("AnonScoreTarget", Encode.Int(keyManager.AnonScoreTarget)),
 			("RedCoinIsolation", Encode.Bool(keyManager.NonPrivateCoinIsolation)),
@@ -811,6 +818,7 @@ public class KeyManager
 				PreferPsbtWorkflow = get.Optional("PreferPsbtWorkflow", Decode.Bool, false),
 				AutoCoinJoin = get.Optional("AutoCoinJoin", Decode.Bool, false),
 				PlebStopThreshold = get.Optional("PlebStopThreshold", Decode.MoneyBitcoins) ?? DefaultPlebStopThreshold,
+				MaxWastedDust = get.Optional("MaxWastedDust", Decode.MoneyBitcoins) ?? DefaultMaxWastedDust,
 				Icon = get.Optional("Icon", Decode.String),
 				AnonScoreTarget = get.Optional("AnonScoreTarget", Decode.Int, 10),
 				NonPrivateCoinIsolation = get.Optional("RedCoinIsolation", Decode.Bool, false),

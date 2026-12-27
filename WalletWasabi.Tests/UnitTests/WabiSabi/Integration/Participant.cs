@@ -79,7 +79,7 @@ internal class Participant
 		using var roundStateUpdater = RoundStateUpdaterForTesting.Create(apiClient("satoshi"));
 		var roundStateProvider = new RoundStateProvider(roundStateUpdater);
 
-		var outputProvider = new OutputProvider(Wallet, RandomnessProviders.Insecure);
+		var outputProvider = new OutputProvider(Wallet, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 		var coinJoinClient = WabiSabiFactory.CreateTestCoinJoinClient(HttpClientFactory, Wallet, outputProvider, roundStateProvider, false);
 
 		static HdPubKey CreateHdPubKey(ExtPubKey extPubKey)

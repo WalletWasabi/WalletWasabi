@@ -333,7 +333,7 @@ public static class WabiSabiFactory
 		return CreateTestCoinJoinClient(
 			apiClientFactory,
 			new KeyChain(keyManager, ""),
-			new OutputProvider(new InternalDestinationProvider(keyManager), RandomnessProviders.Insecure),
+			new OutputProvider(new InternalDestinationProvider(keyManager), () => keyManager.MaxWastedDust, RandomnessProviders.Insecure),
 			roundStateProvider,
 			keyManager.NonPrivateCoinIsolation);
 	}

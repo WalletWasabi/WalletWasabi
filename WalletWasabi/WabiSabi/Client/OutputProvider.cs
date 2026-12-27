@@ -6,13 +6,15 @@ namespace WalletWasabi.WabiSabi.Client;
 
 public class OutputProvider
 {
-	public OutputProvider(IDestinationProvider destinationProvider, RandomnessProvider random)
+	public OutputProvider(IDestinationProvider destinationProvider, Func<Money> maxWastedDustProvider, RandomnessProvider random)
 	{
 		DestinationProvider = destinationProvider;
+		MaxWastedDustProvider = maxWastedDustProvider;
 		Random = random;
 	}
 
 	internal IDestinationProvider DestinationProvider { get; }
+	protected Func<Money> MaxWastedDustProvider { get; }
 	protected RandomnessProvider Random { get; }
 
 	public virtual IEnumerable<TxOut> GetOutputs(
@@ -28,6 +30,7 @@ public class OutputProvider
 			roundParameters.MiningFeeRate,
 			roundParameters.CalculateMinReasonableOutputAmount(DestinationProvider.SupportedScriptTypes),
 			roundParameters.AllowedOutputAmounts.Max,
+			MaxWastedDustProvider(),
 			availableVsize,
 			DestinationProvider.SupportedScriptTypes,
 			Random);

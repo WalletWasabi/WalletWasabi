@@ -21,6 +21,7 @@ public partial class WalletSettingsModel : ReactiveObject
 	[AutoNotify] private bool _autoCoinjoin;
 	[AutoNotify] private bool _preferPsbtWorkflow;
 	[AutoNotify] private Money _plebStopThreshold;
+	[AutoNotify] private Money _maxWastedDust;
 	[AutoNotify] private int _anonScoreTarget;
 	[AutoNotify] private bool _nonPrivateCoinIsolation;
 	[AutoNotify] private bool _onlyUsePrivateFundsForPayments;
@@ -41,6 +42,7 @@ public partial class WalletSettingsModel : ReactiveObject
 		_autoCoinjoin = _keyManager.AutoCoinJoin;
 		_preferPsbtWorkflow = _keyManager.PreferPsbtWorkflow;
 		_plebStopThreshold = _keyManager.PlebStopThreshold ?? KeyManager.DefaultPlebStopThreshold;
+		_maxWastedDust = _keyManager.MaxWastedDust;
 		_anonScoreTarget = _keyManager.AnonScoreTarget;
 		_nonPrivateCoinIsolation = _keyManager.NonPrivateCoinIsolation;
 		_onlyUsePrivateFundsForPayments = _keyManager.OnlyUsePrivateFundsForPayments;
@@ -60,6 +62,7 @@ public partial class WalletSettingsModel : ReactiveObject
 				x => x.AutoCoinjoin,
 				x => x.PreferPsbtWorkflow,
 				x => x.PlebStopThreshold,
+				x => x.MaxWastedDust,
 				x => x.AnonScoreTarget,
 				x => x.NonPrivateCoinIsolation,
 				x => x.OnlyUsePrivateFundsForPayments)
@@ -109,6 +112,7 @@ public partial class WalletSettingsModel : ReactiveObject
 		_keyManager.AutoCoinJoin = AutoCoinjoin;
 		_keyManager.PreferPsbtWorkflow = PreferPsbtWorkflow;
 		_keyManager.PlebStopThreshold = PlebStopThreshold;
+		_keyManager.MaxWastedDust = MaxWastedDust;
 		_keyManager.AnonScoreTarget = AnonScoreTarget;
 		_keyManager.NonPrivateCoinIsolation = NonPrivateCoinIsolation;
 		_keyManager.OnlyUsePrivateFundsForPayments = OnlyUsePrivateFundsForPayments;

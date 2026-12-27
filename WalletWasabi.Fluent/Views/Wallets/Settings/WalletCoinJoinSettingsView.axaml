@@ -96,5 +96,10 @@
       <TextBlock Text="Stop coinjoin threshold" />
       <CurrencyEntryBox Classes="standalone" Text="{Binding PlebStopThreshold}" CurrencyCode="BTC" />
     </DockPanel>
+
+    <DockPanel ToolTip.Tip="The most that a coinjoin round can give up because it is too small to become an output. A lower limit saves sats, but can leave you with more non-private change.">
+      <TextBlock Text="Maximum wasted dust" />
+      <CurrencyEntryBox Classes="standalone" Text="{Binding MaxWastedDust}" CurrencyCode="BTC" />
+    </DockPanel>
   </StackPanel>
 </UserControl>

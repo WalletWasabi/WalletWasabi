@@ -13,8 +13,9 @@ namespace WalletWasabi.WabiSabi.Client.Batching;
 public class PaymentAwareOutputProvider(
 	IDestinationProvider destinationProvider,
 	PaymentBatch batchedPayments,
+	Func<Money> maxWastedDustProvider,
 	RandomnessProvider random)
-	: OutputProvider(destinationProvider, random)
+	: OutputProvider(destinationProvider, maxWastedDustProvider, random)
 {
 	public override IEnumerable<TxOut> GetOutputs(
 		uint256 roundId,
@@ -86,6 +87,7 @@ public class PaymentAwareOutputProvider(
 			roundParameters.MiningFeeRate,
 			roundParameters.CalculateMinReasonableOutputAmount(DestinationProvider.SupportedScriptTypes),
 			roundParameters.AllowedOutputAmounts.Max,
+			MaxWastedDustProvider(),
 			availableVsize,
 			DestinationProvider.SupportedScriptTypes,
 			Random);

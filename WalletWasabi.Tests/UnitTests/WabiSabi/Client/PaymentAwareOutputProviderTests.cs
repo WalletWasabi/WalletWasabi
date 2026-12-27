@@ -1,6 +1,7 @@
 using NBitcoin;
 using System.Linq;
 using WabiSabi.Crypto;
+using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.TransactionOutputs;
 using WalletWasabi.Crypto.Randomness;
 using WalletWasabi.Helpers;
@@ -33,7 +34,7 @@ public class PaymentAwareOutputProviderTests
 		var theirCoinEffectiveValues = new[] { Money.Coins(0.2m), Money.Coins(0.1m), Money.Coins(0.05m), Money.Coins(0.0025m), Money.Coins(0.0001m) };
 		var availableVsize = roundParameters.MaxVsizeAllocationPerAlice - Constants.P2wpkhInputVirtualSize;
 
-		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, RandomnessProviders.Insecure);
+		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 		var outputs = outputProvider.GetOutputs(
 			roundId: uint256.Zero,
 			roundParameters,
@@ -43,7 +44,7 @@ public class PaymentAwareOutputProviderTests
 			availableVsize,
 			arePaymentsAllowed: true).ToArray();
 
-		var nonAwaredOutputProvider = new OutputProvider(wallet, RandomnessProviders.Insecure);
+		var nonAwaredOutputProvider = new OutputProvider(wallet, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 		var decomposedOutputs = nonAwaredOutputProvider.GetOutputs(
 			uint256.Zero,
 			roundParameters,
@@ -73,7 +74,7 @@ public class PaymentAwareOutputProviderTests
 		var rpc = new MockRpcClient();
 		var wallet = new TestWallet("random-wallet", rpc);
 		var paymentBatch = new PaymentBatch(new CoinsRegistry());
-		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, RandomnessProviders.Insecure);
+		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 
 		var roundParameters = WabiSabiFactory.CreateRoundParameters(new WabiSabiConfig());
 
@@ -124,7 +125,7 @@ public class PaymentAwareOutputProviderTests
 		var registeredCoinsEffectiveValues = new[] { Money.Coins(0.5m) };
 		var theirCoinEffectiveValues = new[] { Money.Coins(0.2m), Money.Coins(0.1m), Money.Coins(0.05m) };
 
-		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, RandomnessProviders.Insecure);
+		var outputProvider = new PaymentAwareOutputProvider(wallet, paymentBatch, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 		var outputs = outputProvider.GetOutputs(
 			roundId: uint256.Zero,
 			roundParameters,
@@ -139,7 +140,7 @@ public class PaymentAwareOutputProviderTests
 		Assert.True(paymentBatch.AreTherePendingPayments);
 
 		// Everything that was registered got decomposed, exactly like a payment-unaware provider does.
-		var nonAwaredOutputProvider = new OutputProvider(wallet, RandomnessProviders.Insecure);
+		var nonAwaredOutputProvider = new OutputProvider(wallet, () => KeyManager.DefaultMaxWastedDust, RandomnessProviders.Insecure);
 		var decomposedOutputs = nonAwaredOutputProvider.GetOutputs(
 			uint256.Zero,
 			roundParameters,

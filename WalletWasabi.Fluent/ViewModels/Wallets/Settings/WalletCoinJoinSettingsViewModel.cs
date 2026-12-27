@@ -37,6 +37,7 @@ public partial class WalletCoinJoinSettingsViewModel : RoutableViewModel
 
 	[AutoNotify] private bool _autoCoinJoin;
 	[AutoNotify] private string _plebStopThreshold;
+	[AutoNotify] private string _maxWastedDust;
 	[AutoNotify] private bool _isOutputWalletSelectionEnabled = true;
 	[AutoNotify] private IWalletModel _selectedOutputWallet;
 	[AutoNotify] private ReadOnlyObservableCollection<IWalletModel> _wallets = ReadOnlyObservableCollection<IWalletModel>.Empty;
@@ -48,6 +49,7 @@ public partial class WalletCoinJoinSettingsViewModel : RoutableViewModel
 		_wallet = walletModel;
 		_autoCoinJoin = _wallet.Settings.AutoCoinjoin;
 		_plebStopThreshold = _wallet.Settings.PlebStopThreshold.ToString();
+		_maxWastedDust = _wallet.Settings.MaxWastedDust.ToString();
 		_anonScoreTarget = _wallet.Settings.AnonScoreTarget.ToString();
 		_anonScoreTargetValue = _wallet.Settings.AnonScoreTarget;
 		_nonPrivateCoinIsolation = _wallet.Settings.NonPrivateCoinIsolation;
@@ -124,19 +126,8 @@ public partial class WalletCoinJoinSettingsViewModel : RoutableViewModel
 
 		this.ValidateProperty(x => x.AnonScoreTarget, ValidateAnonScoreTarget);
 
-		this.WhenAnyValue(x => x.PlebStopThreshold)
-			.Skip(1)
-			.Throttle(TimeSpan.FromMilliseconds(1000))
-			.ObserveOn(RxApp.TaskpoolScheduler)
-			.Subscribe(
-				x =>
-				{
-					if (Money.TryParse(x, out var result) && result != _wallet.Settings.PlebStopThreshold)
-					{
-						_wallet.Settings.PlebStopThreshold = result;
-						_wallet.Settings.Save();
-					}
-				});
+		SaveAmountOnChange(this.WhenAnyValue(x => x.PlebStopThreshold), amount => _wallet.Settings.PlebStopThreshold = amount);
+		SaveAmountOnChange(this.WhenAnyValue(x => x.MaxWastedDust), amount => _wallet.Settings.MaxWastedDust = amount);
 
 		this.WhenAnyValue(x => x.SelectedOutputWallet)
 			.Skip(1)
@@ -177,6 +168,21 @@ public partial class WalletCoinJoinSettingsViewModel : RoutableViewModel
 
 		_wallets = wallets;
 	}
+
+	private void SaveAmountOnChange(IObservable<string> texts, Action<Money> setAmount) =>
+		texts
+			.Skip(1)
+			.Throttle(TimeSpan.FromMilliseconds(1000))
+			.ObserveOn(RxApp.TaskpoolScheduler)
+			.Subscribe(
+				text =>
+				{
+					if (Money.TryParse(text, out var amount))
+					{
+						setAmount(amount);
+						_wallet.Settings.Save();
+					}
+				});
 
 	private void ValidateAnonScoreTarget(IValidationErrors errors)
 	{

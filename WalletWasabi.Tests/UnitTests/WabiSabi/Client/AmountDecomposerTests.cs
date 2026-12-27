@@ -1,6 +1,7 @@
 using NBitcoin;
 using System.Collections.Generic;
 using System.Linq;
+using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Crypto.Randomness;
 using WalletWasabi.Extensions;
 using WalletWasabi.Helpers;
@@ -51,7 +52,7 @@ public class AmountDecomposerTests
 		var allowedOutputAmountRange = new MoneyRange(Money.Satoshis(minOutputAmount), Money.Satoshis(ProtocolConstants.MaxAmountPerAlice));
 		var allowedOutputTypes = isTaprootEnabled ? new List<ScriptType>() { ScriptType.Taproot, ScriptType.P2WPKH } : new List<ScriptType>() { ScriptType.P2WPKH };
 
-		var amountDecomposer = new AmountDecomposer(feeRate, allowedOutputAmountRange.Min, allowedOutputAmountRange.Max, availableVsize, allowedOutputTypes, RandomnessProviders.Insecure);
+		var amountDecomposer = new AmountDecomposer(feeRate, allowedOutputAmountRange.Min, allowedOutputAmountRange.Max, KeyManager.DefaultMaxWastedDust, availableVsize, allowedOutputTypes, RandomnessProviders.Insecure);
 		var allCoinEffectiveValues = theirCoinEffectiveValues.Concat(registeredCoinEffectiveValues);
 		var outputValues = amountDecomposer.Decompose(registeredCoinEffectiveValues.Sum(), allCoinEffectiveValues);
 
@@ -77,6 +78,30 @@ public class AmountDecomposerTests
 		{
 			Assert.False(containsTaproot);
 		}
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(100)]
+	[InlineData(1_000)]
+	[InlineData(5_000)]
+	public void NeverWastesMoreThanTheMaximum(long maxWastedDust)
+	{
+		var feeRate = new FeeRate(10m);
+		var minOutputAmount = Money.Satoshis(5_000);
+		var availableVsize = Constants.P2trOutputVirtualSize * 4;
+		var myInputs = GenerateRandomCoins().Take(50).Select(c => c.EffectiveValue(feeRate)).ToArray();
+		var theirInputs = GenerateRandomCoins().Take(30).Select(c => c.EffectiveValue(feeRate)).ToArray();
+
+		Assert.All(myInputs, myInput =>
+		{
+			var amountDecomposer = new AmountDecomposer(feeRate, minOutputAmount, Money.Satoshis(ProtocolConstants.MaxAmountPerAlice), Money.Satoshis(maxWastedDust), availableVsize, [ScriptType.Taproot, ScriptType.P2WPKH], Random);
+			var outputs = amountDecomposer.Decompose(myInput, [.. theirInputs, myInput]).ToArray();
+
+			Assert.InRange(myInput.Satoshi - outputs.Sum(x => x.EffectiveCost.Satoshi), 0, maxWastedDust);
+			Assert.InRange(outputs.Sum(x => x.ScriptType.EstimateOutputVsize()), 1, availableVsize);
+			Assert.All(outputs, x => Assert.True(x.Amount >= minOutputAmount));
+		});
 	}
 
 	private static IEnumerable<Coin> GenerateRandomCoins()

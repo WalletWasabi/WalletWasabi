@@ -66,7 +66,7 @@ public class Wallet : BackgroundService
 
 		BatchedPayments = new PaymentBatch(Coins);
 		DestinationProvider = new InternalDestinationProvider(KeyManager);
-		OutputProvider = new PaymentAwareOutputProvider(DestinationProvider, BatchedPayments, RandomnessProviders.Secure);
+		OutputProvider = new PaymentAwareOutputProvider(DestinationProvider, BatchedPayments, () => MaxWastedDust, RandomnessProviders.Secure);
 		_lastFilterProcess = keyManager.GetBestHeight();
 
 		_eventBus.Subscribe<MiningFeeRatesChanged>(e => FeeRateEstimations = e.AllFeeEstimate)
@@ -125,6 +125,8 @@ public class Wallet : BackgroundService
 	public bool ConsolidationMode { get; set; }
 
 	public Money PlebStopThreshold => KeyManager.PlebStopThreshold;
+
+	public Money MaxWastedDust => KeyManager.MaxWastedDust;
 
 	public ICoinsView GetAllCoins() => Coins.AsAllCoinsView();
 
