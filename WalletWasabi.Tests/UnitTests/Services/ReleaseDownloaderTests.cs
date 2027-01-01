@@ -21,6 +21,7 @@ public class ReleaseDownloaderTests
 		var installDirectory = Path.Combine(Path.GetTempPath(), $"wasabi-installer-{version}");
 		Assert.True(await IoHelpers.TryDeleteDirectoryAsync(installDirectory));
 
+		const string p384PubKey = "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAESVZW3KaPvMRKsDba4MBLlEZUP1Eu8yxUCvOggh2eGiPNK7EIjhBbsVUAKlkhbewS31tMNMSBT6Kc1MUNqEemzd9jVJ8EP0R6cnHMcLo7zoQ12MecMQWLgUhE87h1EfFX";
 		var (sha256sums, sha256sumsAsc, sha256sumsWasabiSig) = CreateSha256SumsFiles();
 
 		// Setup HTTP responses for mocked handler
@@ -35,12 +36,13 @@ public class ReleaseDownloaderTests
 		var asyncDownloader = ReleaseDownloader.ForOfficiallySupportedOSes(
 			httpClientFactory,
 			eventBus,
-			_ => installerFileName);
+			_ => installerFileName,
+			p384PubKey);
 		(string, Uri)[] assets =
 		[
 			("SHA256SUMS", new Uri("https://myserver.com/SHA256SUMS")),
 			("SHA256SUMS.asc", new Uri("https://myserver.com/SHA256SUMS.asc")),
-			("SHA256SUMS.wasabisig", new Uri("https://myserver.com/SHA256SUMS.wasabisig")),
+			("SHA256SUMS.p384", new Uri("https://myserver.com/SHA256SUMS.p384")),
 			(installerFileName, new Uri($"https://myserver.com/{installerFileName}")),
 		];
 
@@ -113,7 +115,7 @@ public class ReleaseDownloaderTests
 			-----END PGP SIGNATURE-----
 
 			""";
-		var sha256SumsWasabiSig = "MEQCICRVReWPrPldOxcDdD4k9k32zFRtzd17eEJRgGwvLgVpAiBnn8lu1IZQpNP1PcO6wIHf9nmXgTw8LRUdfCaZgKtuSg==";
+		var sha256SumsWasabiSig = "1io7+lqQJYN6LRf15dxvkx9QEvKRemQM0zb7vaI6RXazbSkLolLwcyCBieFatahh3zngSWMVlsrM7J/8+QfGbH4LKBFndTJ496Ked9iKfWNs/wmFYvldeKMpjKYVRoww";
 		return (sha256sums, sha256sumsAsc, sha256SumsWasabiSig);
 	}
 }

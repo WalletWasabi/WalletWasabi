@@ -3,7 +3,6 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using NBitcoin.Crypto;
 using NNostr.Client;
 using WalletWasabi.BundledApps;
 using WalletWasabi.WebClients;
@@ -101,12 +100,14 @@ public static class ReleaseDownloader
 	internal static AsyncReleaseDownloader ForOfficiallySupportedOSes(
 		IHttpClientFactory httpClientFactory,
 		EventBus eventBus,
-		Func<Version, string> getInstallerName) =>
+		Func<Version, string> getInstallerName,
+		string p384PubKey = Constants.WasabiP384PubKey) =>
 		(releaseInfo, cancellationToken) => DownloadNewWasabiReleaseVersionAsync(
 			httpClientFactory,
 			eventBus,
 			releaseInfo,
 			getInstallerName(releaseInfo.Version),
+			p384PubKey,
 			cancellationToken);
 
 	public static AsyncReleaseDownloader ForUnsupportedLinuxDistributions() =>
@@ -129,6 +130,7 @@ public static class ReleaseDownloader
 		EventBus eventBus,
 		ReleaseInfo releaseInfo,
 		string installerFileName,
+		string p384PubKey,
 		CancellationToken cancellationToken)
 	{
 		var installDirectory = GetInstallDirectory(releaseInfo);
@@ -136,11 +138,11 @@ public static class ReleaseDownloader
 		// Download signature files in parallel
 		var sha256SumsTask    = DownloadFileAsync(releaseInfo.Assets["SHA256SUMS"]);
 		var sha256SumsAscTask = DownloadFileAsync(releaseInfo.Assets["SHA256SUMS.asc"]);
-		var sha256SumsWasTask = DownloadFileAsync(releaseInfo.Assets["SHA256SUMS.wasabisig"]);
+		var sha256SumsWasTask = DownloadFileAsync(releaseInfo.Assets["SHA256SUMS.p384"]);
 		await Task.WhenAll(sha256SumsTask, sha256SumsAscTask, sha256SumsWasTask).ConfigureAwait(false);
 
 		// Verify signatures
-		await VerifySha256SumsFileAsync(sha256SumsAscTask.Result, sha256SumsWasTask.Result, cancellationToken).ConfigureAwait(false);
+		await VerifySha256SumsFileAsync(sha256SumsAscTask.Result, sha256SumsWasTask.Result, p384PubKey, cancellationToken).ConfigureAwait(false);
 
 		Logger.LogInfo("Trying to download new version.");
 
@@ -227,21 +229,19 @@ public static class ReleaseDownloader
 	}
 
 	private static async Task VerifySha256SumsFileAsync(string sha256SumsAscFilePath, string wasabiSignatureFilePath,
-		CancellationToken cancellationToken)
+		string p384PubKey, CancellationToken cancellationToken)
 	{
 		// Read the content file
 		byte[] bytes = await File.ReadAllBytesAsync(sha256SumsAscFilePath, cancellationToken).ConfigureAwait(false);
-		var computedHash = new uint256(SHA256.HashData(bytes));
 
 		// Read the signature file
 		var signatureText = await File.ReadAllTextAsync(wasabiSignatureFilePath, cancellationToken).ConfigureAwait(false);
 		var signatureBytes = Convert.FromBase64String(signatureText);
 
-		var wasabiSignature = ECDSASignature.FromDER(signatureBytes);
+		using var pubKey = ECDsa.Create();
+		pubKey.ImportSubjectPublicKeyInfo(Convert.FromBase64String(p384PubKey), out _);
 
-		var pubKey = new PubKey(Constants.WasabiPubKey);
-
-		if (!pubKey.Verify(computedHash, wasabiSignature))
+		if (!pubKey.VerifyData(bytes, signatureBytes, HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
 		{
 			throw new InvalidOperationException("Invalid wasabi signature.");
 		}

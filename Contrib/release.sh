@@ -783,6 +783,8 @@ fi
 # SIGN EVERYTHING                                                                    #
 #------------------------------------------------------------------------------------#
 if [ "$SIGN_PGP" = "yes" ]; then
+P384_PUBKEY=$(awk -F'"' '/const string WasabiP384PubKey =/ {print $2}' "$CONSTANTS_FILE")
+test -n "$P384_PUBKEY"
 pushd "$PACKAGES_DIR" || exit
 for FILE in ./*; do
   sha256sum "$FILE" >> SHA256SUMS
@@ -798,9 +800,17 @@ open System.Security.Cryptography
 open NBitcoin
 
 let args = Environment.GetCommandLineArgs()
-let wasabiPrivateKey = Key.Parse(args[3], Network.Main)
-args[2]
-|> File.ReadAllBytes
+let wasabiPrivateKey = Key.Parse(Environment.GetEnvironmentVariable(\"SIGNING_WASABI_KEY\"), Network.Main)
+let p384Key = ECDsa.Create()
+p384Key.ImportFromPem(Environment.GetEnvironmentVariable(\"SIGNING_P384_KEY\").AsSpan())
+if p384Key.ExportParameters(false).Curve.Oid.Value <> ECCurve.NamedCurves.nistP384.Oid.Value || Convert.ToBase64String(p384Key.ExportSubjectPublicKeyInfo()) <> args[3] then
+    failwith \"A matching P-384 signing key is required.\"
+
+let data = File.ReadAllBytes(args[2])
+let signature = p384Key.SignData(data, HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+File.WriteAllText(\"SHA256SUMS.p384\", Convert.ToBase64String(signature))
+
+data
 |> SHA256.HashData
 |> uint256
 |> wasabiPrivateKey.Sign
@@ -808,7 +818,7 @@ args[2]
 |> Convert.ToBase64String
 |> Console.WriteLine
 " > signer.fsx
-dotnet fsi signer.fsx SHA256SUMS.asc $SIGNING_WASABI_KEY > SHA256SUMS.wasabisig
+dotnet fsi signer.fsx SHA256SUMS.asc "$P384_PUBKEY" > SHA256SUMS.wasabisig
 rm signer.fsx
 
 popd || exit
