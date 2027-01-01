@@ -165,6 +165,7 @@ jobs:
         shell: bash
         env:
           SIGNING_WASABI_KEY: ${{ secrets.SIGNING_WASABI_KEY }}
+          SIGNING_P384_KEY: ${{ secrets.SIGNING_P384_KEY }}
         run: bash -x ./Contrib/release.sh gpgsign
       - name: List downloaded files
         run: ls -l ./packages

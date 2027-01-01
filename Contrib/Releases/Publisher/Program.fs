@@ -30,7 +30,7 @@ let buildMessage content (tags : (string * string list) list) =
 
 let buildMessageTags version baseUri =
     [
-        "SHA256SUMS"; "SHA256SUMS.asc"; "SHA256SUMS.wasabisig";
+        "SHA256SUMS"; "SHA256SUMS.asc"; "SHA256SUMS.wasabisig"; "SHA256SUMS.p384";
         $"Wasabi-{version}-arm64.dmg"; $"Wasabi-{version}-arm64.dmg.asc";
         $"Wasabi-{version}-linux-x64.tar.gz"; $"Wasabi-{version}-linux-x64.tar.gz.asc";
         $"Wasabi-{version}-linux-arm64.tar.gz"; $"Wasabi-{version}-linux-arm64.tar.gz.asc";
@@ -69,7 +69,7 @@ let main args =
             Uri "wss://relay.damus.io"
             Uri "wss://purplerelay.com"
             Uri "wss://eden.nostr.land"
-			Uri "wss://nostr.azzamo.net"
+            Uri "wss://nostr.azzamo.net"
         ]
         |> List.map (publishNote note)
         |> Async.Parallel
